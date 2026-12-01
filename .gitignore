@@ -8,6 +8,11 @@ venv/
 # 运行时生成的本地数据（球员库、阵容、头像副本）
 data/
 
+# PyInstaller 打包产物
+build/
+dist/
+*.spec
+
 # 编辑器 / 系统
 .vscode/
 .idea/

@@ -32,9 +32,13 @@ from data_manager import (
 from lineup_canvas import LineupCanvas
 from player_card import PlayerCard, level_icon, paint_avatar
 
-BASE_DIR = Path(__file__).resolve().parent
+# 打包成 exe 后 __file__ 指向 PyInstaller 的临时解压目录，
+# 必须改用 exe 所在目录，否则 data/ 会写进临时目录、程序退出即丢失。
+if getattr(sys, "frozen", False):
+    BASE_DIR = Path(sys.executable).resolve().parent
+else:
+    BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
-
 # --------------------------------------------------------------------------- #
 # 全局明亮主题样式表
 # --------------------------------------------------------------------------- #

@@ -60,6 +60,7 @@ new-chat/
 ├── lineup_canvas.py    # 阵容画布（竖向球场绘制、阵型位置点、拖放、点击选人）
 ├── data_manager.py     # 本地数据读写（Player 模型、等级/颜色常量、JSON 持久化、头像管理）
 ├── start.bat           # Windows 一键启动脚本（自动检测 Python 与 PyQt6）
+├── icon.ico / icon.png # 应用图标（打包 exe 时使用）
 ├── README.md           # 本说明
 ├── preview.png         # 十一人制界面预览
 ├── preview5.png        # 五人制界面预览
@@ -130,7 +131,30 @@ python main.py
 
 ---
 
-## 六、常见问题
+## 六、打包成单个 exe（免装 Python）
+
+仓库已提供打包好的 `dist/FC_SQUAD.exe`（约 **35 MB**，免安装、自带 Python 与 PyQt6）。
+
+**使用方式**
+1. 把 `FC_SQUAD.exe` 复制到任意文件夹（如 `D:\FC_SQUAD\`）
+2. 双击运行，首次启动约 3–8 秒（单文件模式需先解压到临时目录）
+3. 首次运行会在 **exe 同目录**生成 `data\`（球员库 / 阵容 / 头像），想备份或换机就整个文件夹一起拷走
+
+**自己重新打包**
+
+```bash
+pip install pyinstaller
+pyinstaller --onefile --windowed --icon icon.ico --name FC_SQUAD main.py
+```
+
+- `--onefile` 单文件；`--windowed` 不弹黑色控制台窗口；`--icon` 指定图标
+- 产物在 `dist\FC_SQUAD.exe`，`build\` 与 `*.spec` 是中间文件，可删
+- 代码里的 `BASE_DIR` 已做 `sys.frozen` 判断：打包后数据写到 **exe 所在目录**，不会被塞进临时解压目录导致退出即丢
+- 若杀毒软件报未知程序，是 PyInstaller 单文件自解压的常见误报，加信任即可；也可改用 `--onedir` 生成文件夹版（启动更快、不易误报）
+
+---
+
+## 七、常见问题
 
 **Q：启动报 `ModuleNotFoundError: No module named 'PyQt6'`**
 A：依赖没装到当前解释器，执行 `python -m pip install PyQt6`，并确认运行时用的是同一个 Python。
