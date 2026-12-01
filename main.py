@@ -28,8 +28,8 @@ from PyQt6.QtWidgets import (
 )
 
 from data_manager import (
-    DataManager, LEVEL_COLORS, LEVELS, MODE_5, MODE_11, POSITIONS, Player,
-    STAT_KEYS, STAT_LABELS, normalize_stats,
+    FORMATIONS, DataManager, LEVEL_COLORS, LEVELS, MODE_5, MODE_11, MODE_NAMES,
+    POSITIONS, Player, STAT_KEYS, STAT_LABELS, normalize_stats,
 )
 from lineup_canvas import LineupCanvas
 from player_card import PlayerCard, level_icon, paint_avatar
@@ -123,6 +123,18 @@ QLineEdit#Search {
 }
 QLineEdit#Search:focus { border: 1px solid #16a34a; }
 QLabel#EmptyHint { color: #8a99ab; font-size: 12px; padding: 30px 8px; }
+
+/* ---------- 球员库视图切换（列表 / 宫格） ---------- */
+QPushButton#ViewBtn {
+    background: #ffffff;
+    color: #6b7c90;
+    border: 1px solid #dbe5f0;
+    border-radius: 7px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QPushButton#ViewBtn:hover { background: #f4f8fd; color: #10202f; border-color: #c5d5e6; }
+QPushButton#ViewBtn:checked { background: #16a34a; color: #ffffff; border: 1px solid #15803d; }
 
 /* ---------- 滚动区与滚动条 ---------- */
 QScrollArea { border: none; background: transparent; }
@@ -439,12 +451,14 @@ class MainWindow(QMainWindow):
 
         self.selected_id: str = ""
         self.cards: dict[str, PlayerCard] = {}
+        #: 左侧球员库的展示方式："list" 单列大卡 / "grid" 宫格缩略卡
+        self.view_mode: str = "list"
 
         self._build_ui()
 
         # 把数据灌入界面
         self.canvas.set_players(self.dm.players)
-        self.canvas.set_lineup(self.dm.lineups, self.dm.mode)
+        self.canvas.set_lineup(self.dm.lineups, self.dm.mode, self.dm.formations)
         self._sync_mode_buttons(self.dm.mode)
         self._refresh_cards()
         self.save_label.setText("数据已加载")
@@ -468,6 +482,7 @@ class MainWindow(QMainWindow):
 
         self.canvas = LineupCanvas(self.dm.avatar_abs)
         self.canvas.lineup_changed.connect(self._on_lineup_changed)
+        self.canvas.formation_changed.connect(self._on_formation_changed)
         content.addWidget(self.canvas, 1)
 
         root_layout.addLayout(content, 1)
@@ -577,6 +592,22 @@ class MainWindow(QMainWindow):
         head.addWidget(title)
         head.addWidget(self.count_badge)
         head.addStretch(1)
+
+        # 视图切换：单列大卡 / 宫格缩略卡
+        self.view_group = QButtonGroup(self)
+        self.view_group.setExclusive(True)
+        self.btn_view_list = QPushButton("列表")
+        self.btn_view_grid = QPushButton("宫格")
+        for btn, mode in ((self.btn_view_list, "list"), (self.btn_view_grid, "grid")):
+            btn.setObjectName("ViewBtn")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFixedSize(46, 26)
+            self.view_group.addButton(btn)
+            head.addWidget(btn)
+        self.btn_view_list.setChecked(True)
+        self.btn_view_list.clicked.connect(lambda: self._set_view("list"))
+        self.btn_view_grid.clicked.connect(lambda: self._set_view("grid"))
         layout.addLayout(head)
 
         self.search_edit = QLineEdit()
@@ -588,25 +619,55 @@ class MainWindow(QMainWindow):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        container = QWidget()
-        self.cards_container = container
-        self.cards_layout = QVBoxLayout(container)
-        self.cards_layout.setContentsMargins(2, 2, 6, 2)
-        self.cards_layout.setSpacing(12)
-        # 让布局自动维护容器最小高度（SetMinimumSize），
-        # 否则 QScrollArea(widgetResizable=True) 会把内容压到视口高度。
-        self.cards_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
-        self.cards_layout.addStretch(1)
-        self.scroll.setWidget(container)
         layout.addWidget(self.scroll, 1)
 
+        # 初始按列表视图搭好容器（宫格切换时会重建）
+        self.cards_container = QWidget()
+        self.cards_layout = QVBoxLayout(self.cards_container)
+        self._rebuild_cards_area()
+
         return panel
+
+    def _rebuild_cards_area(self) -> None:
+        """按当前 view_mode 重建滚动区的容器与布局（列表 = 单列，宫格 = 两列）。"""
+        old = self.scroll.takeWidget()
+        if old is not None:
+            old.setParent(None)
+            old.deleteLater()
+
+        container = QWidget()
+        if self.view_mode == "grid":
+            layout: QLayout = QGridLayout(container)
+            layout.setContentsMargins(6, 2, 10, 2)
+            layout.setHorizontalSpacing(6)
+            layout.setVerticalSpacing(10)
+        else:
+            layout = QVBoxLayout(container)
+            layout.setContentsMargins(2, 2, 6, 2)
+            layout.setSpacing(12)
+        # 让布局自动维护容器最小高度（SetMinimumSize），
+        # 否则 QScrollArea(widgetResizable=True) 会把内容压到视口高度。
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+
+        self.cards_container = container
+        self.cards_layout = layout
+        self.scroll.setWidget(container)
+
+    def _set_view(self, mode: str) -> None:
+        """切换球员库的展示方式。"""
+        if mode == self.view_mode:
+            return
+        self.view_mode = mode
+        self.btn_view_list.setChecked(mode == "list")
+        self.btn_view_grid.setChecked(mode == "grid")
+        self._rebuild_cards_area()
+        self._refresh_cards()
 
     # ------------------------------------------------------------------ #
     # 球员列表刷新
     # ------------------------------------------------------------------ #
     def _refresh_cards(self) -> None:
-        """按搜索词与当前阵容状态重建左侧卡片列表。"""
+        """按搜索词与当前阵容状态重建左侧卡片列表（列表 / 宫格两种排布）。"""
         bar = self.scroll.verticalScrollBar()
         keep = bar.value()
 
@@ -618,7 +679,7 @@ class MainWindow(QMainWindow):
         self.cards.clear()
 
         keyword = self.search_edit.text().strip().lower()
-        on_field = set(self.dm.lineups[self.canvas.mode].values())
+        on_field = set(self.dm.current_lineup(self.canvas.mode).values())
 
         visible = []
         for p in self.dm.players.values():
@@ -629,26 +690,36 @@ class MainWindow(QMainWindow):
         visible.sort(key=lambda p: (POSITIONS.index(p.position) if p.position in POSITIONS else 99, p.number))
 
         self.count_badge.setText(str(len(visible)))
+        grid = self.view_mode == "grid"
+        cols = 2
 
         if visible:
-            for p in visible:
-                card = PlayerCard(p, self.dm.avatar_abs(p))
+            for idx, p in enumerate(visible):
+                card = PlayerCard(p, self.dm.avatar_abs(p), compact=grid)
                 card.set_on_field(p.id in on_field)
                 card.set_selected(p.id == self.selected_id)
                 card.clicked.connect(self._select_player)
                 card.double_clicked.connect(self._edit_player)
                 card.edit_requested.connect(self._edit_player)
                 card.delete_requested.connect(self._delete_player)
-                self.cards_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignHCenter)
+                if grid:
+                    self.cards_layout.addWidget(card, idx // cols, idx % cols,
+                                                Qt.AlignmentFlag.AlignHCenter)
+                else:
+                    self.cards_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignHCenter)
                 self.cards[p.id] = card
         else:
             hint = QLabel("没有匹配的球员。\n点击右上角「+ 新增球员」创建新的卡面。")
             hint.setObjectName("EmptyHint")
             hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
             hint.setWordWrap(True)
-            self.cards_layout.addWidget(hint)
+            if grid:
+                self.cards_layout.addWidget(hint, 0, 0, 1, cols)
+            else:
+                self.cards_layout.addWidget(hint)
 
-        self.cards_layout.addStretch(1)
+        if not grid:
+            self.cards_layout.addStretch(1)
 
         # 布局已设置 SetMinimumSize 约束，这里再主动刷新一次容器几何
         self.cards_layout.activate()
@@ -705,15 +776,23 @@ class MainWindow(QMainWindow):
     def _after_players_changed(self) -> None:
         """球员库变化后：同步画布与列表。"""
         self.canvas.set_players(self.dm.players)
-        self.canvas.set_lineup(self.dm.lineups, self.canvas.mode)
+        self.canvas.set_lineup(self.dm.lineups, self.canvas.mode, self.dm.formations)
         self._refresh_cards()
 
     # ------------------------------------------------------------------ #
-    # 阵容 / 模式
+    # 阵容 / 模式 / 阵型
     # ------------------------------------------------------------------ #
     def _on_lineup_changed(self, mode: str, lineup: dict) -> None:
-        self.dm.set_lineup(mode, lineup)
+        formation = self.canvas.formations.get(mode, "")
+        self.dm.set_lineup(mode, lineup, formation)
         self._refresh_cards()          # 刷新"已上场"标记
+        self._mark_saved()
+
+    def _on_formation_changed(self, mode: str, name: str) -> None:
+        """画布上切换阵型后，同步到数据层与左侧列表。"""
+        self.dm.formations[mode] = name
+        self.dm.save_lineup()
+        self._refresh_cards()
         self._mark_saved()
 
     def _switch_mode(self, mode: str) -> None:
@@ -728,7 +807,7 @@ class MainWindow(QMainWindow):
         self.btn_mode_5.setChecked(mode == MODE_5)
 
     def _clear_lineup(self) -> None:
-        if not self.dm.lineups[self.canvas.mode]:
+        if not self.dm.current_lineup(self.canvas.mode):
             return
         box = QMessageBox(self)
         box.setWindowTitle("清空阵容")
@@ -787,7 +866,7 @@ class MainWindow(QMainWindow):
         # 用恢复后的数据重建界面
         self.selected_id = ""
         self.canvas.set_players(self.dm.players)
-        self.canvas.set_lineup(self.dm.lineups, self.dm.mode)
+        self.canvas.set_lineup(self.dm.lineups, self.dm.mode, self.dm.formations)
         self._sync_mode_buttons(self.dm.mode)
         self._refresh_cards()
         self._mark_saved()

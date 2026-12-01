@@ -150,18 +150,26 @@ class PlayerCard(QWidget):
 
     CARD_W = 300
     CARD_H = 194
+    #: 宫格（缩略）视图下的卡片尺寸
+    COMPACT_W = 150
+    COMPACT_H = 206
 
-    def __init__(self, player: Player, avatar_path: str = "", parent: QWidget | None = None):
+    def __init__(self, player: Player, avatar_path: str = "", parent: QWidget | None = None,
+                 compact: bool = False):
         super().__init__(parent)
         self.player = player
         self.avatar_path = avatar_path
+        self._compact = bool(compact)
 
         self._hover = False
         self._selected = False
         self._on_field = False
         self._press_pos: Optional[QPoint] = None
 
-        self.setFixedSize(self.CARD_W, self.CARD_H)
+        if self._compact:
+            self.setFixedSize(self.COMPACT_W, self.COMPACT_H)
+        else:
+            self.setFixedSize(self.CARD_W, self.CARD_H)
         # 自定义控件必须显式声明尺寸策略与 sizeHint，
         # 否则 QVBoxLayout 会按 sizeHint(-1,-1) 把它当成 0 高压缩。
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -178,10 +186,10 @@ class PlayerCard(QWidget):
     # ------------------------- 外部状态 ------------------------- #
     def sizeHint(self) -> QSize:  # noqa: N802
         """告诉布局系统卡片的固定尺寸。"""
-        return QSize(self.CARD_W, self.CARD_H)
+        return self.size()
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
-        return QSize(self.CARD_W, self.CARD_H)
+        return self.size()
 
     def set_selected(self, selected: bool) -> None:
         """设置选中态（绿色描边），由主窗口统一管理互斥选中。"""
@@ -210,6 +218,10 @@ class PlayerCard(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+        if self._compact:
+            self._paint_compact(p)
+            return
 
         rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
         radius = 14.0
@@ -401,6 +413,152 @@ class PlayerCard(QWidget):
             p.setBrush(QColor(COL_ACCENT))
             p.setPen(Qt.PenStyle.NoPen)
             p.drawRoundedRect(QRectF(rect.left() + 3, rect.top() + 26, 3.2, rect.height() - 52), 2, 2)
+
+    # ------------------------- 宫格缩略卡 ------------------------- #
+    def _paint_compact(self, p: QPainter) -> None:
+        """宫格视图使用的竖版缩略卡：头像在上，姓名、位置、能力标签居中，
+        6 项属性排成 2 行 3 列的小色块。"""
+        rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        radius = 13.0
+        pad = 7.0
+        player = self.player
+
+        # 投影 + 背景
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(22, 42, 68, 26))
+        p.drawRoundedRect(rect.translated(0, 3), radius, radius)
+
+        grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        if self._selected:
+            grad.setColorAt(0.0, QColor("#f3fdf7"))
+            grad.setColorAt(1.0, QColor("#e3f6eb"))
+        elif self._hover:
+            grad.setColorAt(0.0, QColor("#ffffff"))
+            grad.setColorAt(1.0, QColor("#ecf4ff"))
+        else:
+            grad.setColorAt(0.0, QColor(COL_BG_TOP))
+            grad.setColorAt(1.0, QColor(COL_BG_BOTTOM))
+        p.setBrush(grad)
+        p.drawRoundedRect(rect, radius, radius)
+
+        # 顶部综合等级光带
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, radius, radius)
+        p.setClipPath(clip)
+        top_grad = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.top())
+        c = QColor(LEVEL_COLORS[player.overall_level()])
+        c.setAlpha(230)
+        top_grad.setColorAt(0.0, c)
+        c2 = QColor(c)
+        c2.setAlpha(0)
+        top_grad.setColorAt(1.0, c2)
+        p.setBrush(top_grad)
+        p.drawRect(QRectF(rect.left(), rect.top(), rect.width(), 3.0))
+        p.restore()
+
+        # 头像
+        av = QRectF(rect.left() + pad, rect.top() + pad + 3, rect.width() - pad * 2, 88)
+        paint_avatar(p, av, 8.0, self.avatar_path, player.name)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(188, 206, 226, 170), 1.0))
+        p.drawRoundedRect(av, 8.0, 8.0)
+
+        # 号码徽章（头像左下角）
+        badge_r = 14.0
+        bc = QPointF(av.left() + badge_r + 3, av.bottom() - badge_r - 3)
+        p.setBrush(QColor("#162232"))
+        p.setPen(QPen(QColor(255, 255, 255, 210), 1.2))
+        p.drawEllipse(bc, badge_r, badge_r)
+        p.setPen(QColor("#ffffff"))
+        num_font = QFont("Microsoft YaHei UI")
+        num_font.setPixelSize(12)
+        num_font.setWeight(QFont.Weight.Bold)
+        p.setFont(num_font)
+        p.drawText(QRectF(bc.x() - badge_r, bc.y() - badge_r, badge_r * 2, badge_r * 2),
+                   Qt.AlignmentFlag.AlignCenter, str(player.number))
+
+        # 姓名
+        name_font = QFont("Microsoft YaHei UI")
+        name_font.setPixelSize(13)
+        name_font.setWeight(QFont.Weight.DemiBold)
+        p.setFont(name_font)
+        p.setPen(QColor(COL_TEXT))
+        fm = QFontMetricsF(name_font)
+        p.drawText(QRectF(rect.left() + 6, av.bottom() + 4, rect.width() - 12, 18),
+                   Qt.AlignmentFlag.AlignCenter,
+                   fm.elidedText(player.name, Qt.TextElideMode.ElideRight, rect.width() - 14))
+
+        # 位置 · 综合等级
+        meta_font = QFont("Microsoft YaHei UI")
+        meta_font.setPixelSize(9)
+        p.setFont(meta_font)
+        p.setPen(QColor(COL_SUBTEXT))
+        p.drawText(QRectF(rect.left() + 6, av.bottom() + 22, rect.width() - 12, 15),
+                   Qt.AlignmentFlag.AlignCenter,
+                   f"{player.position} · {player.overall_level()} 综合")
+
+        # 特殊能力标签（留空则不画，但占位保持一致）
+        if player.special:
+            sp_font = QFont("Microsoft YaHei UI")
+            sp_font.setPixelSize(8)
+            sp_font.setWeight(QFont.Weight.DemiBold)
+            p.setFont(sp_font)
+            sp = QRectF(rect.left() + pad, av.bottom() + 39, rect.width() - pad * 2, 16)
+            p.setBrush(QColor("#fff7e3"))
+            p.setPen(QPen(QColor("#f0dcb0"), 1.0))
+            p.drawRoundedRect(sp, 8, 8)
+            p.setPen(QColor("#a9720a"))
+            p.drawText(sp.adjusted(6, 0, -4, 0),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       QFontMetricsF(sp_font).elidedText(
+                           player.special, Qt.TextElideMode.ElideRight, sp.width() - 12))
+
+        # 6 项属性：2 行 3 列
+        block_w = (rect.width() - pad * 2 - 6.0) / 3.0
+        block_h = 18.0
+        y0 = rect.top() + 158.0
+        for i, key in enumerate(STAT_KEYS):
+            row, col = divmod(i, 3)
+            level = player.level_of(key)
+            color = QColor(LEVEL_COLORS[level])
+            block = QRectF(rect.left() + pad + col * (block_w + 3.0),
+                           y0 + row * (block_h + 3.0), block_w, block_h)
+            p.setBrush(color)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(block, 4, 4)
+
+            dark_text = level in ("B", "C")
+            letter_font = QFont("Microsoft YaHei UI")
+            letter_font.setPixelSize(10)
+            letter_font.setWeight(QFont.Weight.Black)
+            p.setFont(letter_font)
+            p.setPen(QColor("#20303f") if dark_text else QColor("#ffffff"))
+            p.drawText(block.adjusted(5, 0, 0, 0),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, level)
+
+            label_font = QFont("Microsoft YaHei UI")
+            label_font.setPixelSize(7)
+            p.setFont(label_font)
+            p.setPen(QColor(32, 48, 63, 205) if dark_text else QColor(255, 255, 255, 235))
+            p.drawText(block.adjusted(0, 0, -4, 0),
+                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       STAT_LABELS[key])
+
+        # 边框 / 场上标记
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if self._selected:
+            p.setPen(QPen(QColor(COL_ACCENT), 2.0))
+        elif self._hover:
+            p.setPen(QPen(QColor(COL_HOVER).darker(115), 1.4))
+        else:
+            p.setPen(QPen(QColor(COL_BORDER), 1.0))
+        p.drawRoundedRect(rect, radius, radius)
+
+        if self._on_field:
+            p.setBrush(QColor(COL_ACCENT))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(QRectF(rect.left() + 3, rect.top() + 20, 3.0, rect.height() - 40), 2, 2)
 
     # ------------------------- 交互 ------------------------- #
     def mousePressEvent(self, event):  # noqa: N802

@@ -17,7 +17,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field, asdict
 from pathlib import Path, PurePosixPath
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 # --------------------------------------------------------------------------- #
 # 全局常量
@@ -56,6 +56,169 @@ POSITIONS: List[str] = ["门将", "后卫", "中场", "前锋"]
 MODE_11 = "11"
 MODE_5 = "5"
 MODE_NAMES = {MODE_11: "十一人制", MODE_5: "五人制"}
+
+
+# --------------------------------------------------------------------------- #
+# 阵型定义（竖版球场，进攻方向朝上）
+#   x = 球场宽度方向（0 左 → 1 右）
+#   y = 球场长度方向（0 上 = 对方球门 → 1 下 = 我方球门）
+# 每个阵型的 slots 为 (位置代码, 中文名, x, y) 列表
+# --------------------------------------------------------------------------- #
+
+Slot = Tuple[str, str, float, float]
+
+_RATIO_11 = 68.0 / 105.0
+_RATIO_5 = 20.0 / 40.0
+
+_SLOTS_433: List[Slot] = [
+    ("GK",  "门将",   0.500, 0.858),
+    ("LB",  "左后卫", 0.125, 0.745),
+    ("LCB", "中后卫", 0.375, 0.770),
+    ("RCB", "中后卫", 0.625, 0.770),
+    ("RB",  "右后卫", 0.875, 0.745),
+    ("LCM", "左中场", 0.190, 0.545),
+    ("CM",  "中前卫", 0.500, 0.565),
+    ("RCM", "右中场", 0.810, 0.545),
+    ("LW",  "左边锋", 0.175, 0.318),
+    ("ST",  "中锋",   0.500, 0.278),
+    ("RW",  "右边锋", 0.825, 0.318),
+]
+
+_SLOTS_4231: List[Slot] = [
+    ("GK",  "门将",   0.500, 0.858),
+    ("LB",  "左后卫", 0.125, 0.745),
+    ("LCB", "中后卫", 0.375, 0.770),
+    ("RCB", "中后卫", 0.625, 0.770),
+    ("RB",  "右后卫", 0.875, 0.745),
+    ("LDM", "左后腰", 0.340, 0.610),
+    ("RDM", "右后腰", 0.660, 0.610),
+    ("LAM", "左前腰", 0.175, 0.420),
+    ("CAM", "前腰",   0.500, 0.430),
+    ("RAM", "右前腰", 0.825, 0.420),
+    ("ST",  "中锋",   0.500, 0.245),
+]
+
+_SLOTS_442: List[Slot] = [
+    ("GK",  "门将",   0.500, 0.858),
+    ("LB",  "左后卫", 0.125, 0.745),
+    ("LCB", "中后卫", 0.375, 0.770),
+    ("RCB", "中后卫", 0.625, 0.770),
+    ("RB",  "右后卫", 0.875, 0.745),
+    ("LM",  "左前卫", 0.120, 0.545),
+    ("LCM", "左中场", 0.375, 0.575),
+    ("RCM", "右中场", 0.625, 0.575),
+    ("RM",  "右前卫", 0.880, 0.545),
+    ("LST", "左前锋", 0.375, 0.290),
+    ("RST", "右前锋", 0.625, 0.290),
+]
+
+_SLOTS_4141: List[Slot] = [
+    ("GK",  "门将",   0.500, 0.858),
+    ("LB",  "左后卫", 0.125, 0.745),
+    ("LCB", "中后卫", 0.375, 0.770),
+    ("RCB", "中后卫", 0.625, 0.770),
+    ("RB",  "右后卫", 0.875, 0.745),
+    ("CDM", "后腰",   0.500, 0.640),
+    ("LM",  "左前卫", 0.115, 0.455),
+    ("LCM", "左中场", 0.375, 0.470),
+    ("RCM", "右中场", 0.625, 0.470),
+    ("RM",  "右前卫", 0.885, 0.455),
+    ("ST",  "中锋",   0.500, 0.215),
+]
+
+_SLOTS_352: List[Slot] = [
+    ("GK",  "门将",   0.500, 0.858),
+    ("LCB", "左中卫", 0.280, 0.780),
+    ("CB",  "中卫",   0.500, 0.795),
+    ("RCB", "右中卫", 0.720, 0.780),
+    ("LWB", "左翼卫", 0.095, 0.585),
+    ("LCM", "左中场", 0.340, 0.560),
+    ("CM",  "中前卫", 0.500, 0.590),
+    ("RCM", "右中场", 0.660, 0.560),
+    ("RWB", "右翼卫", 0.905, 0.585),
+    ("LST", "左前锋", 0.370, 0.270),
+    ("RST", "右前锋", 0.630, 0.270),
+]
+
+_SLOTS_343: List[Slot] = [
+    ("GK",  "门将",   0.500, 0.858),
+    ("LCB", "左中卫", 0.280, 0.780),
+    ("CB",  "中卫",   0.500, 0.795),
+    ("RCB", "右中卫", 0.720, 0.780),
+    ("LWB", "左翼卫", 0.095, 0.550),
+    ("LCM", "左中场", 0.380, 0.570),
+    ("RCM", "右中场", 0.620, 0.570),
+    ("RWB", "右翼卫", 0.905, 0.550),
+    ("LW",  "左边锋", 0.180, 0.320),
+    ("ST",  "中锋",   0.500, 0.265),
+    ("RW",  "右边锋", 0.820, 0.320),
+]
+
+_SLOTS_5_211: List[Slot] = [
+    ("GK", "门将",   0.500, 0.830),
+    ("LD", "左后卫", 0.285, 0.635),
+    ("RD", "右后卫", 0.715, 0.635),
+    ("CM", "中场",   0.500, 0.415),
+    ("ST", "前锋",   0.500, 0.155),
+]
+
+_SLOTS_5_121: List[Slot] = [
+    ("GK", "门将",   0.500, 0.830),
+    ("CB", "后卫",   0.500, 0.640),
+    ("LM", "左中场", 0.255, 0.455),
+    ("RM", "右中场", 0.745, 0.455),
+    ("ST", "前锋",   0.500, 0.180),
+]
+
+_SLOTS_5_22: List[Slot] = [
+    ("GK",  "门将",   0.500, 0.830),
+    ("LD",  "左后卫", 0.285, 0.640),
+    ("RD",  "右后卫", 0.715, 0.640),
+    ("LFW", "左前锋", 0.300, 0.330),
+    ("RFW", "右前锋", 0.700, 0.330),
+]
+
+_SLOTS_5_112: List[Slot] = [
+    ("GK",  "门将",   0.500, 0.830),
+    ("CB",  "后卫",   0.500, 0.655),
+    ("CM",  "中场",   0.500, 0.480),
+    ("LST", "左前锋", 0.330, 0.230),
+    ("RST", "右前锋", 0.670, 0.230),
+]
+
+
+def _formation(name: str, slots: List[Slot], ratio: float,
+               len_m: float, wid_m: float) -> Dict:
+    """组装一个阵型定义。"""
+    return {"name": name, "slots": slots, "ratio": ratio,
+            "len_m": len_m, "wid_m": wid_m}
+
+
+#: mode -> {阵型名: 阵型定义}
+FORMATIONS: Dict[str, Dict[str, Dict]] = {
+    MODE_11: {
+        "4-3-3":  _formation("4-3-3 阵型",  _SLOTS_433,  _RATIO_11, 105.0, 68.0),
+        "4-2-3-1": _formation("4-2-3-1 阵型", _SLOTS_4231, _RATIO_11, 105.0, 68.0),
+        "4-4-2":  _formation("4-4-2 阵型",  _SLOTS_442,  _RATIO_11, 105.0, 68.0),
+        "4-1-4-1": _formation("4-1-4-1 阵型", _SLOTS_4141, _RATIO_11, 105.0, 68.0),
+        "3-5-2":  _formation("3-5-2 阵型",  _SLOTS_352,  _RATIO_11, 105.0, 68.0),
+        "3-4-3":  _formation("3-4-3 阵型",  _SLOTS_343,  _RATIO_11, 105.0, 68.0),
+    },
+    MODE_5: {
+        "2-1-1": _formation("2-1-1 阵型", _SLOTS_5_211, _RATIO_5, 40.0, 20.0),
+        "1-2-1": _formation("1-2-1 阵型", _SLOTS_5_121, _RATIO_5, 40.0, 20.0),
+        "2-2":   _formation("2-2 阵型",   _SLOTS_5_22,  _RATIO_5, 40.0, 20.0),
+        "1-1-2": _formation("1-1-2 阵型", _SLOTS_5_112, _RATIO_5, 40.0, 20.0),
+    },
+}
+
+#: 每种模式的默认阵型
+FORMATION_DEFAULT: Dict[str, str] = {MODE_11: "4-3-3", MODE_5: "2-1-1"}
+
+
+def formation_names(mode: str) -> List[str]:
+    """返回某模式下全部可选阵型名（按定义顺序）。"""
+    return list(FORMATIONS.get(mode, {}).keys())
 
 
 def empty_stats() -> Dict[str, str]:
@@ -187,8 +350,13 @@ class DataManager:
         self.avatar_dir = self.data_dir / "avatars"
 
         self.players: Dict[str, Player] = {}
-        #: 阵容：mode -> {位置代码: 球员 id}
-        self.lineups: Dict[str, Dict[str, str]] = {MODE_11: {}, MODE_5: {}}
+        #: 阵容：mode -> 阵型名 -> {位置代码: 球员 id}（每种阵型各存一套，切换阵型不会丢布置）
+        self.lineups: Dict[str, Dict[str, Dict[str, str]]] = {
+            MODE_11: {name: {} for name in FORMATIONS[MODE_11]},
+            MODE_5: {name: {} for name in FORMATIONS[MODE_5]},
+        }
+        #: 每种模式当前选中的阵型
+        self.formations: Dict[str, str] = dict(FORMATION_DEFAULT)
         #: 上次使用的模式
         self.mode: str = MODE_11
 
@@ -224,7 +392,10 @@ class DataManager:
             self.players = {}
 
     def _load_lineup(self) -> None:
-        self.lineups = {MODE_11: {}, MODE_5: {}}
+        """读取阵容配置；兼容旧版（只有一套扁平 {slot: pid}）的文件格式。"""
+        self.lineups = {MODE_11: {name: {} for name in FORMATIONS[MODE_11]},
+                        MODE_5: {name: {} for name in FORMATIONS[MODE_5]}}
+        self.formations = dict(FORMATION_DEFAULT)
         if not self.lineup_file.exists():
             self.save_lineup()
             return
@@ -232,12 +403,31 @@ class DataManager:
             raw = json.loads(self.lineup_file.read_text(encoding="utf-8"))
             mode = raw.get("mode", MODE_11)
             self.mode = mode if mode in (MODE_11, MODE_5) else MODE_11
+
+            # 当前阵型（旧版文件没有该字段，回落到默认阵型）
+            for key in (MODE_11, MODE_5):
+                name = str((raw.get("formations") or {}).get(key, ""))
+                if name in FORMATIONS[key]:
+                    self.formations[key] = name
+
             for key in (MODE_11, MODE_5):
                 data = raw.get("lineups", {}).get(key, {})
-                # 只保留仍存在于球员库中的引用
-                self.lineups[key] = {
-                    slot: pid for slot, pid in data.items() if pid in self.players
-                }
+                if not isinstance(data, dict):
+                    continue
+                # 旧版格式：{"GK": "seed00", "LB": "seed02", ...}
+                if data and all(isinstance(v, str) for v in data.values()):
+                    default_name = self.formations[key]
+                    self.lineups[key][default_name] = {
+                        slot: pid for slot, pid in data.items() if pid in self.players
+                    }
+                    continue
+                # 新版格式：{"4-3-3": {"GK": "seed00"}, ...}
+                for name, slots in data.items():
+                    if name not in FORMATIONS[key] or not isinstance(slots, dict):
+                        continue
+                    self.lineups[key][name] = {
+                        slot: pid for slot, pid in slots.items() if pid in self.players
+                    }
         except (json.JSONDecodeError, OSError, TypeError, ValueError) as exc:
             print(f"[DataManager] 读取阵容失败，已重置: {exc}")
 
@@ -250,8 +440,9 @@ class DataManager:
         self._write_json(self.players_file, payload)
 
     def save_lineup(self) -> None:
-        """阵容配置写盘。"""
-        payload = {"version": 1, "mode": self.mode, "lineups": self.lineups}
+        """阵容配置写盘（含每种模式当前阵型）。"""
+        payload = {"version": 2, "mode": self.mode,
+                   "formations": self.formations, "lineups": self.lineups}
         self._write_json(self.lineup_file, payload)
 
     @staticmethod
@@ -311,11 +502,12 @@ class DataManager:
         self.save_lineup()
 
     def remove_from_lineups(self, pid: str) -> None:
-        """从所有模式的阵容中移除某位球员。"""
-        for lineup in self.lineups.values():
-            for slot, value in list(lineup.items()):
-                if value == pid:
-                    del lineup[slot]
+        """从所有模式、所有阵型的阵容中移除某位球员。"""
+        for by_formation in self.lineups.values():
+            for lineup in by_formation.values():
+                for slot, value in list(lineup.items()):
+                    if value == pid:
+                        del lineup[slot]
 
     def number_in_use(self, number: int, exclude_pid: str = "") -> bool:
         """号码是否已被其他球员占用。"""
@@ -357,12 +549,42 @@ class DataManager:
         return str(path) if path.exists() else ""
 
     # ------------------------------------------------------------------ #
-    # 阵容
+    # 阵容 / 阵型
     # ------------------------------------------------------------------ #
-    def set_lineup(self, mode: str, lineup: Dict[str, str]) -> None:
-        """更新某个模式的阵容并落盘。"""
-        self.lineups[mode] = dict(lineup)
+    def current_lineup(self, mode: str = "") -> Dict[str, str]:
+        """取某模式当前阵型下的阵容字典（返回的是内部引用，改动后需 save_lineup）。"""
+        mode = mode if mode in (MODE_11, MODE_5) else self.mode
+        name = self.formations.get(mode, FORMATION_DEFAULT[mode])
+        return self.lineups[mode].setdefault(name, {})
+
+    def set_lineup(self, mode: str, lineup: Dict[str, str], formation: str = "") -> None:
+        """更新某个模式（某个阵型）的阵容并落盘。"""
+        name = formation or self.formations.get(mode, FORMATION_DEFAULT.get(mode, ""))
+        self.lineups[mode][name] = dict(lineup)
+        if formation:
+            self.formations[mode] = formation
         self.save_lineup()
+
+    def switch_formation(self, mode: str, name: str) -> Dict[str, str]:
+        """切换某模式的阵型，返回切换后的阵容字典。
+
+        目标阵型此前已有布置则直接恢复它；若为空，则把旧阵型里"位置代码相同"的
+        球员（GK→GK、LB→LB 等）平移过来，其余位置留空。
+        """
+        if name not in FORMATIONS.get(mode, {}):
+            return self.current_lineup(mode)
+        old_name = self.formations.get(mode, FORMATION_DEFAULT[mode])
+        old_lineup = self.lineups[mode].get(old_name, {})
+        target = self.lineups[mode].setdefault(name, {})
+
+        if not target:
+            valid_codes = {slot[0] for slot in FORMATIONS[mode][name]["slots"]}
+            target.update({code: pid for code, pid in old_lineup.items()
+                           if code in valid_codes and pid in self.players})
+
+        self.formations[mode] = name
+        self.save_lineup()
+        return target
 
     # ------------------------------------------------------------------ #
     # 整库导入 / 导出（zip 备份，连头像图片一起打包）
@@ -401,7 +623,8 @@ class DataManager:
         return {
             "players": len(self.players),
             "avatars": avatars,
-            "slots": sum(len(v) for v in self.lineups.values()),
+            "slots": sum(len(slots) for by_formation in self.lineups.values()
+                         for slots in by_formation.values()),
             "path": str(target),
         }
 

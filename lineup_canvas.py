@@ -19,12 +19,12 @@ from typing import Callable, Dict, List, Optional, Tuple
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import (
     QColor, QDrag, QFont, QFontMetricsF, QLinearGradient, QPainter,
-    QPainterPath, QPen, QRadialGradient,
+    QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient,
 )
 from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
 from data_manager import (
-    MODE_5, MODE_11, MODE_NAMES, POSITIONS, Player,
+    FORMATIONS, FORMATION_DEFAULT, MODE_5, MODE_11, MODE_NAMES, POSITIONS, Player,
 )
 from player_card import paint_avatar
 
@@ -49,42 +49,9 @@ COL_CARD_TEXT = "#152232"
 COL_HOVER = "#f0a500"
 
 # --------------------------------------------------------------------------- #
-# 阵型定义：位置代码 / 中文名 / 归一化坐标
-#   x = 球场宽度方向（0 左 → 1 右）
-#   y = 球场长度方向（0 上=对方球门 → 1 下=我方球门），进攻方向朝上
+# 阵型定义（各阵型的位置代码 / 中文名 / 归一化坐标）统一维护在 data_manager.py 的
+# FORMATIONS 字典中，这里只负责取用，避免两处坐标系不一致。
 # --------------------------------------------------------------------------- #
-
-Slot = Tuple[str, str, float, float]
-
-SLOTS_11: List[Slot] = [
-    ("GK",  "门将",   0.500, 0.858),
-    ("LB",  "左后卫", 0.125, 0.745),
-    ("LCB", "中后卫", 0.375, 0.770),
-    ("RCB", "中后卫", 0.625, 0.770),
-    ("RB",  "右后卫", 0.875, 0.745),
-    ("LCM", "左中场", 0.190, 0.545),
-    ("CM",  "中前卫", 0.500, 0.565),
-    ("RCM", "右中场", 0.810, 0.545),
-    ("LW",  "左边锋", 0.175, 0.318),
-    ("ST",  "中锋",   0.500, 0.278),
-    ("RW",  "右边锋", 0.825, 0.318),
-]
-
-SLOTS_5: List[Slot] = [
-    ("GK", "门将",   0.500, 0.830),
-    ("LD", "左后卫", 0.285, 0.635),
-    ("RD", "右后卫", 0.715, 0.635),
-    ("CM", "中场",   0.500, 0.415),
-    ("ST", "前锋",   0.500, 0.155),
-]
-
-# ratio = 球场宽度 / 高度（真实比例：68/105、20/40）
-FORMATION: Dict[str, Dict] = {
-    MODE_11: {"name": "4-3-3 阵型", "ratio": 68.0 / 105.0, "slots": SLOTS_11,
-              "len_m": 105.0, "wid_m": 68.0},
-    MODE_5:  {"name": "2-1-1 阵型", "ratio": 20.0 / 40.0, "slots": SLOTS_5,
-              "len_m": 40.0, "wid_m": 20.0},
-}
 
 
 class LineupCanvas(QWidget):
@@ -99,18 +66,26 @@ class LineupCanvas(QWidget):
 
     lineup_changed = pyqtSignal(str, dict)   # (mode, lineup)
     mode_info = pyqtSignal(str)              # 阵型名称变化时通知
+    formation_changed = pyqtSignal(str, str) # (mode, formation) 切换阵型
 
     def __init__(self, avatar_resolver: Callable[[Player], str], parent: QWidget | None = None):
         super().__init__(parent)
         self.avatar_resolver = avatar_resolver
         self.players: Dict[str, Player] = {}
-        self.lineups: Dict[str, Dict[str, str]] = {MODE_11: {}, MODE_5: {}}
+        #: mode -> 阵型名 -> {位置代码: 球员 id}（直接引用 DataManager 中的字典）
+        self.lineups: Dict[str, Dict[str, Dict[str, str]]] = {
+            MODE_11: {name: {} for name in FORMATIONS[MODE_11]},
+            MODE_5: {name: {} for name in FORMATIONS[MODE_5]},
+        }
+        #: 每种模式当前阵型
+        self.formations: Dict[str, str] = dict(FORMATION_DEFAULT)
         self.mode: str = MODE_11
 
         self._hover_slot: Optional[str] = None
         self._press_slot: Optional[str] = None
         self._press_pos: Optional[QPoint] = None
         self._dragging = False
+        self._press_header = False
 
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
@@ -123,9 +98,27 @@ class LineupCanvas(QWidget):
         self.players = dict(players)
         self.update()
 
-    def set_lineup(self, lineups: Dict[str, Dict[str, str]], mode: str = MODE_11) -> None:
-        self.lineups = {MODE_11: dict(lineups.get(MODE_11, {})),
-                        MODE_5: dict(lineups.get(MODE_5, {}))}
+    def set_lineup(self, lineups: Dict[str, Dict[str, Dict[str, str]]],
+                   mode: str = MODE_11,
+                   formations: Dict[str, str] | None = None) -> None:
+        """灌入完整阵容数据（mode -> 阵型 -> {slot: pid}）。"""
+        merged: Dict[str, Dict[str, Dict[str, str]]] = {}
+        for key in (MODE_11, MODE_5):
+            given = (lineups or {}).get(key, {}) if isinstance(lineups, dict) else {}
+            by_form: Dict[str, Dict[str, str]] = {}
+            for name in FORMATIONS[key]:
+                slots = given.get(name, {}) if isinstance(given, dict) else {}
+                by_form[name] = dict(slots) if isinstance(slots, dict) else {}
+            merged[key] = by_form
+        self.lineups = merged
+
+        self.formations = dict(FORMATION_DEFAULT)
+        if formations:
+            for key in (MODE_11, MODE_5):
+                name = formations.get(key, "")
+                if name in FORMATIONS[key]:
+                    self.formations[key] = name
+
         self.mode = mode if mode in (MODE_11, MODE_5) else MODE_11
         self._hover_slot = None
         self.update()
@@ -137,15 +130,35 @@ class LineupCanvas(QWidget):
         self._hover_slot = None
         self._press_slot = None
         self.update()
-        self.mode_info.emit(FORMATION[mode]["name"])
+        self.mode_info.emit(self._spec()["name"])
+
+    def set_formation(self, name: str) -> None:
+        """切换当前模式的阵型（同位置代码的球员会保留）。"""
+        if name not in FORMATIONS[self.mode] or name == self.formations[self.mode]:
+            return
+        old = self.current_lineup()
+        target = self.lineups[self.mode].setdefault(name, {})
+        if not target:
+            valid = {s[0] for s in FORMATIONS[self.mode][name]["slots"]}
+            target.update({code: pid for code, pid in old.items()
+                           if code in valid and pid in self.players})
+        self.formations[self.mode] = name
+        self._hover_slot = None
+        self.update()
+        self.formation_changed.emit(self.mode, name)
+        self.lineup_changed.emit(self.mode, dict(self.current_lineup()))
+
+    def _spec(self) -> Dict:
+        """当前模式 + 当前阵型的定义。"""
+        return FORMATIONS[self.mode][self.formations[self.mode]]
 
     def current_lineup(self) -> Dict[str, str]:
-        return self.lineups[self.mode]
+        return self.lineups[self.mode][self.formations[self.mode]]
 
     def clear_lineup(self) -> None:
-        if not self.lineups[self.mode]:
+        if not self.current_lineup():
             return
-        self.lineups[self.mode] = {}
+        self.lineups[self.mode][self.formations[self.mode]] = {}
         self.update()
         self.lineup_changed.emit(self.mode, self.current_lineup())
 
@@ -154,7 +167,7 @@ class LineupCanvas(QWidget):
     # ------------------------------------------------------------------ #
     def _layout(self) -> Dict:
         """计算竖向球场的矩形、卡片尺寸与各位置点的像素坐标。"""
-        spec = FORMATION[self.mode]
+        spec = self._spec()
         margin = 10.0
         header_h = 46.0
 
@@ -213,11 +226,11 @@ class LineupCanvas(QWidget):
         self._draw_pitch(p, layout["field"], layout)
 
         lineup = self.current_lineup()
-        for code, _label, _x, _y in FORMATION[self.mode]["slots"]:
+        for code, _label, _x, _y in self._spec()["slots"]:
             if code not in lineup or lineup.get(code) not in self.players:
                 self._draw_empty_slot(p, layout["points"][code], code, layout)
 
-        for code, _label, _x, _y in FORMATION[self.mode]["slots"]:
+        for code, _label, _x, _y in self._spec()["slots"]:
             pid = lineup.get(code)
             player = self.players.get(pid) if pid else None
             if player is None:
@@ -238,25 +251,32 @@ class LineupCanvas(QWidget):
         p.fillRect(self.rect(), glow)
 
     def _draw_header(self, p: QPainter, layout: Dict) -> None:
-        """顶部标题：阵型名称 + 模式 + 上场人数。"""
-        spec = FORMATION[self.mode]
+        """顶部标题：阵型名称（可点击切换）+ 模式 + 上场人数。"""
+        spec = self._spec()
         title_font = QFont("Microsoft YaHei UI")
         title_font.setPixelSize(19)
         title_font.setWeight(QFont.Weight.Bold)
         p.setFont(title_font)
         p.setPen(QColor(COL_TITLE))
-        p.drawText(QRectF(20, 12, 300, 26),
+        fm = QFontMetricsF(title_font)
+        p.drawText(QRectF(20, 12, fm.horizontalAdvance(spec["name"]) + 4, 26),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                    spec["name"])
 
-        fm = QFontMetricsF(title_font)
+        # 阵型下拉三角（提示可点击切换）
+        arrow_x = 20 + fm.horizontalAdvance(spec["name"]) + 10
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(COL_SUBTITLE))
+        p.drawPolygon(QPolygonF([QPointF(arrow_x, 20), QPointF(arrow_x + 9, 20),
+                                 QPointF(arrow_x + 4.5, 26)]))
+
         sub_font = QFont("Microsoft YaHei UI")
         sub_font.setPixelSize(11)
         p.setFont(sub_font)
         p.setPen(QColor(COL_SUBTITLE))
-        p.drawText(QRectF(20 + fm.horizontalAdvance(spec["name"]) + 14, 12, 120, 26),
+        p.drawText(QRectF(arrow_x + 16, 12, 280, 26),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   MODE_NAMES[self.mode])
+                   f"{MODE_NAMES[self.mode]} · 点击可切换阵型")
 
         lineup = self.current_lineup()
         filled = sum(1 for pid in lineup.values() if pid in self.players)
@@ -487,6 +507,13 @@ class LineupCanvas(QWidget):
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
+            # 顶部标题区域：点击 = 弹出阵型选择菜单
+            if pos.y() < 46 and pos.x() < 320:
+                self._press_header = True
+                self._press_slot = None
+                self._press_pos = None
+                super().mousePressEvent(event)
+                return
             slot = self._slot_at(pos)
             self._press_slot = slot
             self._press_pos = pos.toPoint()
@@ -499,7 +526,9 @@ class LineupCanvas(QWidget):
         if hover != self._hover_slot:
             self._hover_slot = hover
             self.update()
-        self.setCursor(Qt.CursorShape.PointingHandCursor if hover else Qt.CursorShape.ArrowCursor)
+        in_header = pos.y() < 46 and pos.x() < 320
+        self.setCursor(Qt.CursorShape.PointingHandCursor if (hover or in_header)
+                       else Qt.CursorShape.ArrowCursor)
 
         if (self._press_pos is not None and not self._dragging
                 and event.buttons() & Qt.MouseButton.LeftButton):
@@ -508,17 +537,27 @@ class LineupCanvas(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):  # noqa: N802
-        if (event.button() == Qt.MouseButton.LeftButton
-                and self._press_slot is not None and not self._dragging):
-            lineup = self.current_lineup()
-            if lineup.get(self._press_slot):
-                self._open_slot_menu(self._press_slot, event.globalPosition().toPoint())
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self._press_header:
+                self._press_header = False
+                if event.position().y() < 46:
+                    self._open_formation_menu(event.globalPosition().toPoint())
+                super().mouseReleaseEvent(event)
+                return
+            if self._press_slot is not None and not self._dragging:
+                lineup = self.current_lineup()
+                if lineup.get(self._press_slot):
+                    self._open_slot_menu(self._press_slot, event.globalPosition().toPoint())
         self._press_slot = None
         self._press_pos = None
         self._dragging = False
         super().mouseReleaseEvent(event)
 
     def _begin_slot_drag(self, pos: QPointF) -> None:
+        """拖动场上的球员卡：只抓取该卡片的局部图像作为拖拽影子。
+
+        （早期版本用 self.grab() 抓整张画布，导致拖动时整个画布跟着鼠标走。）
+        """
         slot = self._press_slot
         lineup = self.current_lineup()
         pid = lineup.get(slot) if slot else None
@@ -530,12 +569,25 @@ class LineupCanvas(QWidget):
         mime.setData(MIME_SLOT, slot.encode("utf-8"))
         mime.setText(player.name)
 
+        # 先清掉 hover 再抓图，避免影子带有高亮描边
+        self._hover_slot = None
+        self.update()
+
+        # 只把这一张缩略卡单独渲染成拖拽影子（早期版本抓整张画布，
+        # 拖动时整块球场会跟着鼠标跑）
+        layout = self._layout()
+        w = int(layout["card_w"])
+        h = int(layout["card_h"])
+        pm = QPixmap(w + 12, h + 12)
+        pm.fill(Qt.GlobalColor.transparent)
+        pp = QPainter(pm)
+        pp.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self._draw_mini_card(pp, QPointF((w + 12) / 2.0, (h + 12) / 2.0), layout, player, slot)
+        pp.end()
+
         drag = QDrag(self)
         drag.setMimeData(mime)
-        pm = self.grab()
-        pm = pm.scaled(int(pm.width() * 0.35), int(pm.height() * 0.35),
-                       Qt.AspectRatioMode.KeepAspectRatio,
-                       Qt.TransformationMode.SmoothTransformation)
         drag.setPixmap(pm)
         drag.setHotSpot(QPoint(pm.width() // 2, pm.height() // 2))
         self._dragging = True
@@ -543,6 +595,28 @@ class LineupCanvas(QWidget):
         self._press_slot = None
         self._press_pos = None
         self._dragging = False
+
+    def _open_formation_menu(self, global_pos: QPoint) -> None:
+        """阵型下拉菜单。"""
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            "QMenu{background:#ffffff;color:#1b2836;border:1px solid #d5e0ec;padding:6px;min-width:190px;}"
+            "QMenu::item{padding:7px 22px 7px 14px;border-radius:6px;}"
+            "QMenu::item:selected{background:#eaf4ff;color:#0f172a;}"
+            "QMenu::item:disabled{color:#97a6b8;}"
+            "QMenu::separator{height:1px;background:#e4ebf3;margin:5px 8px;}"
+        )
+        head = menu.addAction(f"选择阵型 · {MODE_NAMES[self.mode]}")
+        head.setEnabled(False)
+        menu.addSeparator()
+        current = self.formations[self.mode]
+        for name in FORMATIONS[self.mode]:
+            label = FORMATIONS[self.mode][name]["name"]
+            if name == current:
+                label += "   ✓"
+            act = menu.addAction(label)
+            act.triggered.connect(lambda _checked=False, n=name: self.set_formation(n))
+        menu.exec(global_pos)
 
     # ------------------------------------------------------------------ #
     # 拖放
@@ -608,7 +682,7 @@ class LineupCanvas(QWidget):
     # ------------------------------------------------------------------ #
     def _open_slot_menu(self, slot: str, global_pos: QPoint) -> None:
         lineup = self.current_lineup()
-        label = dict((s[0], s[1]) for s in FORMATION[self.mode]["slots"]).get(slot, slot)
+        label = dict((s[0], s[1]) for s in self._spec()["slots"]).get(slot, slot)
         current = lineup.get(slot)
 
         menu = QMenu(self)
