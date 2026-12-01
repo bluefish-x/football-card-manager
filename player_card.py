@@ -6,7 +6,7 @@
 * paint_avatar()    —— 头像绘制工具函数（支持圆角裁剪与无头像占位）
 * get_avatar_pixmap() —— 带缓存的头像加载
 
-视觉参考 FC 足球游戏球员卡：深色渐变底、圆角头像、号码徽章、等级色块。
+视觉参考 FC 足球游戏球员卡：浅色渐变底、圆角头像、号码徽章、等级色块。
 """
 
 from __future__ import annotations
@@ -26,15 +26,15 @@ from data_manager import (
 )
 
 # --------------------------------------------------------------------------- #
-# 主题色（与 main.py 的全局 QSS 保持一致）
+# 主题色（明亮浅色主题，与 main.py 的全局 QSS 保持一致）
 # --------------------------------------------------------------------------- #
-COL_BG_TOP = "#1c2734"
-COL_BG_BOTTOM = "#0e151e"
-COL_BORDER = "#2a3849"
-COL_TEXT = "#eef4fb"
-COL_SUBTEXT = "#93a7bc"
-COL_ACCENT = "#22c55e"
-COL_HOVER = "#f0c674"
+COL_BG_TOP = "#ffffff"
+COL_BG_BOTTOM = "#f1f6fb"
+COL_BORDER = "#dfe7f1"
+COL_TEXT = "#152232"
+COL_SUBTEXT = "#67788d"
+COL_ACCENT = "#16a34a"
+COL_HOVER = "#f0a500"
 
 #: 拖拽用的 MIME 类型，与 lineup_canvas 约定的数据格式
 MIME_PLAYER_ID = "application/x-player-id"
@@ -83,14 +83,14 @@ def paint_avatar(painter: QPainter, rect: QRectF, radius: float,
         sy = rect.center().y() - scaled.height() / 2.0
         painter.drawPixmap(QPointF(sx, sy), scaled)
     else:
-        # 无头像：深色渐变 + 人形剪影
+        # 无头像：浅色渐变 + 人形剪影
         grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        grad.setColorAt(0.0, QColor("#2b3d52"))
-        grad.setColorAt(1.0, QColor("#16212e"))
+        grad.setColorAt(0.0, QColor("#e8f0f9"))
+        grad.setColorAt(1.0, QColor("#cfdcea"))
         painter.fillPath(clip, grad)
 
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(255, 255, 255, 38))
+        painter.setBrush(QColor(118, 148, 180, 105))
         head_r = rect.width() * 0.155
         cx = rect.center().x()
         head_y = rect.top() + rect.height() * 0.34
@@ -101,7 +101,7 @@ def paint_avatar(painter: QPainter, rect: QRectF, radius: float,
         painter.drawRoundedRect(body, body_w * 0.45, body_w * 0.45)
 
         if fallback_text:
-            painter.setPen(QColor(255, 255, 255, 60))
+            painter.setPen(QColor(90, 120, 155, 120))
             f = QFont("Microsoft YaHei UI")
             f.setPixelSize(max(14, int(rect.width() * 0.42)))
             f.setWeight(QFont.Weight.Black)
@@ -206,14 +206,20 @@ class PlayerCard(QWidget):
         rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
         radius = 14.0
 
-        # ---------- 卡片背景 ----------
+        # ---------- 卡片投影 + 背景 ----------
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(22, 42, 68, 30))
+        p.drawRoundedRect(rect.translated(0, 3), radius, radius)
+        p.setBrush(QColor(22, 42, 68, 16))
+        p.drawRoundedRect(rect.translated(0, 6), radius, radius)
+
         grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
         if self._selected:
-            grad.setColorAt(0.0, QColor("#243448"))
-            grad.setColorAt(1.0, QColor("#131d28"))
+            grad.setColorAt(0.0, QColor("#f3fdf7"))
+            grad.setColorAt(1.0, QColor("#e3f6eb"))
         elif self._hover:
-            grad.setColorAt(0.0, QColor(COL_BG_TOP).lighter(112))
-            grad.setColorAt(1.0, QColor(COL_BG_BOTTOM).lighter(108))
+            grad.setColorAt(0.0, QColor("#ffffff"))
+            grad.setColorAt(1.0, QColor("#ecf4ff"))
         else:
             grad.setColorAt(0.0, QColor(COL_BG_TOP))
             grad.setColorAt(1.0, QColor(COL_BG_BOTTOM))
@@ -245,14 +251,14 @@ class PlayerCard(QWidget):
 
         # 头像描边
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 34), 1.0))
+        p.setPen(QPen(QColor(188, 206, 226, 170), 1.0))
         p.drawRoundedRect(avatar_rect, 11.0, 11.0)
 
         # ---------- 号码徽章 ----------
         badge_c = QPointF(avatar_rect.right() - 4, avatar_rect.bottom() - 4)
         badge_r = 21.0
-        p.setBrush(QColor("#0a1017"))
-        p.setPen(QPen(QColor(255, 255, 255, 52), 1.4))
+        p.setBrush(QColor("#162232"))
+        p.setPen(QPen(QColor(255, 255, 255, 210), 1.4))
         p.drawEllipse(badge_c, badge_r, badge_r)
         p.setPen(QColor("#ffffff"))
         num_font = QFont("Microsoft YaHei UI")
@@ -285,10 +291,10 @@ class PlayerCard(QWidget):
         fm2 = QFontMetricsF(pos_font)
         pill_w = min(info_w, fm2.horizontalAdvance(self.player.position) + 26)
         pill = QRectF(info_x, rect.top() + 50, pill_w, 24)
-        p.setBrush(QColor(255, 255, 255, 16))
-        p.setPen(QPen(QColor(255, 255, 255, 40), 1.0))
+        p.setBrush(QColor("#eef3f9"))
+        p.setPen(QPen(QColor("#dbe5f0"), 1.0))
         p.drawRoundedRect(pill, 12, 12)
-        p.setPen(QColor(COL_SUBTEXT).lighter(115))
+        p.setPen(QColor(COL_SUBTEXT))
         p.drawText(pill, Qt.AlignmentFlag.AlignCenter, self.player.position)
 
         # 综合等级角标文字
@@ -319,14 +325,20 @@ class PlayerCard(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.drawRoundedRect(block, 7, 7)
 
-            # 等级字母（带深色底部阴影，保证浅色块上也可读）
+            # 等级字母：明亮底色（金黄/绿）用深字，其余用白字，保证对比度
+            dark_text = level in ("B", "C")
             letter_font = QFont("Microsoft YaHei UI")
             letter_font.setPixelSize(16)
             letter_font.setWeight(QFont.Weight.Black)
             p.setFont(letter_font)
-            p.setPen(QColor(0, 0, 0, 80))
-            p.drawText(block.adjusted(0.8, -8.8, 0, 0), Qt.AlignmentFlag.AlignCenter, level)
-            p.setPen(QColor("#ffffff"))
+            if dark_text:
+                p.setPen(QColor(255, 255, 255, 80))
+                p.drawText(block.adjusted(0.8, -8.8, 0, 0), Qt.AlignmentFlag.AlignCenter, level)
+                p.setPen(QColor("#20303f"))
+            else:
+                p.setPen(QColor(0, 0, 0, 80))
+                p.drawText(block.adjusted(0.8, -8.8, 0, 0), Qt.AlignmentFlag.AlignCenter, level)
+                p.setPen(QColor("#ffffff"))
             p.drawText(block.adjusted(0, -9.6, 0, 0), Qt.AlignmentFlag.AlignCenter, level)
 
             # 属性名
@@ -334,7 +346,7 @@ class PlayerCard(QWidget):
             label_font.setPixelSize(9)
             label_font.setWeight(QFont.Weight.DemiBold)
             p.setFont(label_font)
-            p.setPen(QColor(255, 255, 255, 235))
+            p.setPen(QColor(32, 48, 63, 205) if dark_text else QColor(255, 255, 255, 235))
             p.drawText(QRectF(block.left(), block.top() + 20, block.width(), 15),
                        Qt.AlignmentFlag.AlignCenter, STAT_LABELS[key])
 
@@ -385,9 +397,9 @@ class PlayerCard(QWidget):
         """右键菜单：编辑 / 删除。"""
         menu = QMenu(self)
         menu.setStyleSheet(
-            "QMenu{background:#151f2b;color:#dbe7f3;border:1px solid #2a3849;padding:6px;}"
+            "QMenu{background:#ffffff;color:#1b2836;border:1px solid #d5e0ec;padding:6px;}"
             "QMenu::item{padding:7px 26px 7px 18px;border-radius:6px;}"
-            "QMenu::item:selected{background:#22303f;}"
+            "QMenu::item:selected{background:#eaf4ff;color:#0f172a;}"
         )
         act_edit = menu.addAction("编辑球员")
         act_del = menu.addAction("删除球员")

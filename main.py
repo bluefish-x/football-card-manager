@@ -36,138 +36,138 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 
 # --------------------------------------------------------------------------- #
-# 全局深色主题样式表
+# 全局明亮主题样式表
 # --------------------------------------------------------------------------- #
 GLOBAL_QSS = """
 QWidget {
     font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC";
-    color: #d7e3f0;
+    color: #1b2836;
     font-size: 13px;
 }
-QMainWindow, QWidget#Root { background: #0a0e13; }
+QMainWindow, QWidget#Root { background: #eef3f8; }
 
 /* ---------- 顶部工具栏 ---------- */
 QWidget#TopBar {
-    background: #101822;
-    border-bottom: 1px solid #1d2a38;
+    background: #ffffff;
+    border-bottom: 1px solid #e2e9f2;
 }
 QLabel#BrandMark {
-    background: #22c55e;
-    color: #06110a;
+    background: #16a34a;
+    color: #ffffff;
     font-size: 15px;
     font-weight: 900;
     border-radius: 9px;
     padding: 6px 9px;
 }
-QLabel#BrandTitle { font-size: 17px; font-weight: 800; color: #f1f7fd; letter-spacing: 1px; }
-QLabel#BrandSub { font-size: 11px; color: #6b8098; }
+QLabel#BrandTitle { font-size: 17px; font-weight: 800; color: #10202f; letter-spacing: 1px; }
+QLabel#BrandSub { font-size: 11px; color: #7b8ca1; }
 
 QPushButton#ModeBtn {
-    background: #16202c;
-    color: #8ea3b9;
-    border: 1px solid #243244;
+    background: #f4f8fd;
+    color: #5a6b80;
+    border: 1px solid #dbe5f0;
     border-radius: 9px;
     padding: 8px 18px;
     font-weight: 600;
 }
-QPushButton#ModeBtn:hover { background: #1c2836; color: #cfe0f0; }
+QPushButton#ModeBtn:hover { background: #eaf2fb; color: #1b2836; border-color: #c5d5e6; }
 QPushButton#ModeBtn:checked {
-    background: #22c55e;
-    color: #05130a;
-    border: 1px solid #2ee06a;
+    background: #16a34a;
+    color: #ffffff;
+    border: 1px solid #15803d;
 }
 
 QPushButton#PrimaryBtn {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2ee06a, stop:1 #17a94f);
-    color: #05130a;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2ecb6f, stop:1 #149a4a);
+    color: #ffffff;
     border: none;
     border-radius: 9px;
     padding: 9px 20px;
     font-weight: 800;
 }
-QPushButton#PrimaryBtn:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #45ef80, stop:1 #1ec25c); }
-QPushButton#PrimaryBtn:pressed { background: #159a45; }
+QPushButton#PrimaryBtn:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3ddf83, stop:1 #1bb257); }
+QPushButton#PrimaryBtn:pressed { background: #128043; }
 
 QPushButton#GhostBtn {
-    background: transparent;
-    color: #8ea3b9;
-    border: 1px solid #243244;
+    background: #ffffff;
+    color: #5a6b80;
+    border: 1px solid #dbe5f0;
     border-radius: 9px;
     padding: 8px 16px;
 }
-QPushButton#GhostBtn:hover { background: #16202c; color: #d7e3f0; border-color: #35485e; }
+QPushButton#GhostBtn:hover { background: #f4f8fd; color: #10202f; border-color: #b9cade; }
 
-QLabel#SaveHint { color: #6b8098; font-size: 11px; }
+QLabel#SaveHint { color: #7b8ca1; font-size: 11px; }
 
 /* ---------- 左侧面板 ---------- */
-QWidget#SidePanel { background: #0d131b; border-right: 1px solid #1a2431; }
-QLabel#PanelTitle { font-size: 15px; font-weight: 700; color: #e9f2fb; }
+QWidget#SidePanel { background: #f3f7fb; border-right: 1px solid #e4ebf3; }
+QLabel#PanelTitle { font-size: 15px; font-weight: 700; color: #10202f; }
 QLabel#CountBadge {
-    background: #1b2734; color: #7fdba5;
+    background: #e7f6ee; color: #15a052;
     border-radius: 9px; padding: 2px 9px; font-size: 11px; font-weight: 700;
 }
 QLineEdit#Search {
-    background: #141d28;
-    border: 1px solid #22303f;
+    background: #ffffff;
+    border: 1px solid #dde6f1;
     border-radius: 9px;
     padding: 8px 12px;
-    color: #d7e3f0;
-    selection-background-color: #22c55e;
-    selection-color: #04120a;
+    color: #1b2836;
+    selection-background-color: #16a34a;
+    selection-color: #ffffff;
 }
-QLineEdit#Search:focus { border: 1px solid #2f7d55; }
-QLabel#EmptyHint { color: #55677c; font-size: 12px; padding: 30px 8px; }
+QLineEdit#Search:focus { border: 1px solid #16a34a; }
+QLabel#EmptyHint { color: #8a99ab; font-size: 12px; padding: 30px 8px; }
 
 /* ---------- 滚动区与滚动条 ---------- */
 QScrollArea { border: none; background: transparent; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 QScrollBar:vertical { background: transparent; width: 9px; margin: 2px 0; }
-QScrollBar::handle:vertical { background: #22303f; border-radius: 4px; min-height: 32px; }
-QScrollBar::handle:vertical:hover { background: #2f4256; }
+QScrollBar::handle:vertical { background: #ccd7e4; border-radius: 4px; min-height: 32px; }
+QScrollBar::handle:vertical:hover { background: #b2c2d4; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 
 /* ---------- 对话框通用控件 ---------- */
-QDialog { background: #101822; }
-QLabel#FieldLabel { color: #8ea3b9; }
-QLabel#SectionTitle { color: #e9f2fb; font-weight: 700; font-size: 14px; }
+QDialog { background: #ffffff; }
+QLabel#FieldLabel { color: #67788d; }
+QLabel#SectionTitle { color: #10202f; font-weight: 700; font-size: 14px; }
 QLineEdit, QSpinBox, QComboBox {
-    background: #16202c;
-    border: 1px solid #243244;
+    background: #f7fafd;
+    border: 1px solid #dbe5f0;
     border-radius: 8px;
     padding: 7px 10px;
-    color: #e3eef8;
+    color: #16232f;
     min-height: 18px;
 }
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border: 1px solid #2f7d55; }
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border: 1px solid #16a34a; }
 QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox QAbstractItemView {
-    background: #141d28;
-    border: 1px solid #243244;
-    selection-background-color: #22303f;
-    selection-color: #ffffff;
+    background: #ffffff;
+    border: 1px solid #dbe5f0;
+    selection-background-color: #eaf4ff;
+    selection-color: #0f172a;
     outline: none;
 }
 QPushButton#DialogBtn {
-    background: #16202c; color: #c7d8e8;
-    border: 1px solid #243244; border-radius: 8px;
+    background: #f4f8fd; color: #3d5166;
+    border: 1px solid #dbe5f0; border-radius: 8px;
     padding: 8px 20px; font-weight: 600;
 }
-QPushButton#DialogBtn:hover { background: #1d2a38; }
+QPushButton#DialogBtn:hover { background: #eaf2fb; }
 QPushButton#DialogBtn[primary="true"] {
-    background: #22c55e; color: #05130a; border: none;
+    background: #16a34a; color: #ffffff; border: none;
 }
-QPushButton#DialogBtn[primary="true"]:hover { background: #2ee06a; }
+QPushButton#DialogBtn[primary="true"]:hover { background: #22bb5c; }
 
-QMenu{background:#151f2b;color:#dbe7f3;border:1px solid #2a3849;padding:6px;}
+QMenu{background:#ffffff;color:#1b2836;border:1px solid #d5e0ec;padding:6px;}
 QMenu::item{padding:7px 22px 7px 14px;border-radius:6px;}
-QMenu::item:selected{background:#243346;}
-QMenu::item:disabled{color:#5f7186;}
+QMenu::item:selected{background:#eaf4ff;color:#0f172a;}
+QMenu::item:disabled{color:#97a6b8;}
 
 QToolTip {
-    background: #1b2734; color: #dbe7f3;
-    border: 1px solid #2a3849; padding: 5px 8px;
+    background: #ffffff; color: #1b2836;
+    border: 1px solid #d5e0ec; padding: 5px 8px;
 }
 """
 
@@ -201,7 +201,7 @@ class AvatarPreview(QWidget):
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         paint_avatar(p, rect, 14.0, self._path, self._text)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 45), 1.0))
+        p.setPen(QPen(QColor(190, 208, 226, 170), 1.0))
         p.drawRoundedRect(rect, 14.0, 14.0)
 
 
@@ -459,18 +459,24 @@ class MainWindow(QMainWindow):
 
         mark = QLabel("FC")
         mark.setObjectName("BrandMark")
-        mark.setFixedHeight(32)
-        layout.addWidget(mark)
+        mark.setFixedHeight(34)
+        layout.addWidget(mark, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        title_col = QVBoxLayout()
-        title_col.setSpacing(1)
+        # 标题用一个固定高度的容器包住，避免 QVBoxLayout 被拉伸导致两行分离
+        brand = QWidget()
+        brand.setFixedHeight(42)
+        title_col = QVBoxLayout(brand)
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setSpacing(2)
         title = QLabel("FC SQUAD")
         title.setObjectName("BrandTitle")
+        title.setFixedHeight(22)
         sub = QLabel("足球球员卡与阵容管理")
         sub.setObjectName("BrandSub")
+        sub.setFixedHeight(16)
         title_col.addWidget(title)
         title_col.addWidget(sub)
-        layout.addLayout(title_col)
+        layout.addWidget(brand, 0, Qt.AlignmentFlag.AlignVCenter)
 
         layout.addStretch(1)
 
@@ -490,7 +496,7 @@ class MainWindow(QMainWindow):
 
         sep = QFrame()
         sep.setFixedWidth(1)
-        sep.setStyleSheet("background:#1d2a38;")
+        sep.setStyleSheet("background:#e2e9f2;")
         sep.setFixedHeight(28)
         layout.addWidget(sep)
 
