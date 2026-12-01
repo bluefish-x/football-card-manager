@@ -73,9 +73,12 @@ def paint_avatar(painter: QPainter, rect: QRectF, radius: float,
 
     pm = get_avatar_pixmap(path)
     if pm is not None:
-        # 等比放大到铺满矩形，再居中裁剪
+        # 等比缩放到"刚好铺满"矩形（cover），再居中裁剪 —— 不能额外放大，
+        # 否则 118px 的头像框会把整张照片放大 1.6 倍，只剩脸部局部。
+        target_w = int(rect.width()) + 1
+        target_h = int(rect.height()) + 1
         scaled = pm.scaled(
-            int(rect.width() * 1.6), int(rect.height() * 1.6),
+            target_w, target_h,
             Qt.AspectRatioMode.KeepAspectRatioByExpanding,
             Qt.TransformationMode.SmoothTransformation,
         )
@@ -165,7 +168,12 @@ class PlayerCard(QWidget):
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
-        self.setToolTip(f"{player.name}  ·  {player.position}  ·  #{player.number}")
+        tip = f"{player.name}  ·  {player.position}  ·  #{player.number}"
+        if player.special:
+            tip += f"\n特殊能力：{player.special}"
+        if player.note:
+            tip += f"\n注解：{player.note}"
+        self.setToolTip(tip)
 
     # ------------------------- 外部状态 ------------------------- #
     def sizeHint(self) -> QSize:  # noqa: N802
@@ -297,12 +305,37 @@ class PlayerCard(QWidget):
         p.setPen(QColor(COL_SUBTEXT))
         p.drawText(pill, Qt.AlignmentFlag.AlignCenter, self.player.position)
 
-        # 综合等级角标文字
-        p.setFont(pos_font)
-        p.setPen(QColor(COL_SUBTEXT))
-        p.drawText(QRectF(info_x, rect.top() + 84, info_w, 20),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   f"综合 {self.player.overall_level()}")
+        # 综合等级小徽章（紧贴位置胶囊右侧）
+        overall = self.player.overall_level()
+        oc = QColor(LEVEL_COLORS[overall])
+        ob = QRectF(pill.right() + 8, pill.top(), 54, 24)
+        if ob.right() <= rect.right() - pad:
+            fill = QColor(oc)
+            fill.setAlpha(32)
+            stroke = QColor(oc)
+            stroke.setAlpha(150)
+            p.setBrush(fill)
+            p.setPen(QPen(stroke, 1.0))
+            p.drawRoundedRect(ob, 12, 12)
+            p.setPen(QColor("#20303f"))
+            p.drawText(ob, Qt.AlignmentFlag.AlignCenter, f"{overall}  综合")
+
+        # 特殊能力标签（自由文本，留空则不显示）
+        if self.player.special:
+            sp_font = QFont("Microsoft YaHei UI")
+            sp_font.setPixelSize(10)
+            sp_font.setWeight(QFont.Weight.DemiBold)
+            p.setFont(sp_font)
+            fms = QFontMetricsF(sp_font)
+            spec_text = fms.elidedText(self.player.special,
+                                       Qt.TextElideMode.ElideRight, info_w - 16)
+            sp = QRectF(info_x, rect.top() + 84, info_w, 22)
+            p.setBrush(QColor("#fff7e3"))
+            p.setPen(QPen(QColor("#f0dcb0"), 1.0))
+            p.drawRoundedRect(sp, 11, 11)
+            p.setPen(QColor("#a9720a"))
+            p.drawText(sp.adjusted(8, 0, -6, 0),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, spec_text)
 
         # ---------- 属性色块行 ----------
         row_y = rect.top() + 144.0

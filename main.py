@@ -12,8 +12,10 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 from PyQt6.QtCore import QRectF, QSize, Qt, QTimer
@@ -21,8 +23,8 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
-    QLineEdit, QLayout, QMainWindow, QMessageBox, QPushButton, QScrollArea,
-    QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+    QLineEdit, QLayout, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
+    QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from data_manager import (
@@ -135,7 +137,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: trans
 QDialog { background: #ffffff; }
 QLabel#FieldLabel { color: #67788d; }
 QLabel#SectionTitle { color: #10202f; font-weight: 700; font-size: 14px; }
-QLineEdit, QSpinBox, QComboBox {
+QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {
     background: #f7fafd;
     border: 1px solid #dbe5f0;
     border-radius: 8px;
@@ -143,7 +145,7 @@ QLineEdit, QSpinBox, QComboBox {
     color: #16232f;
     min-height: 18px;
 }
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border: 1px solid #16a34a; }
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus { border: 1px solid #16a34a; }
 QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox QAbstractItemView {
@@ -315,6 +317,19 @@ class PlayerDialog(QDialog):
             grid.addWidget(combo, row, col * 2 + 1)
         root.addLayout(grid)
 
+        # ------- 特殊能力 / 注解（自由文本，可留空） -------
+        root.addWidget(self._section_title("特殊能力 / 注解（自由填写，可留空）"))
+
+        self.special_edit = QLineEdit()
+        self.special_edit.setPlaceholderText("例：左脚弧线任意球 / 门前抢点嗅觉 / 后场长传调度")
+        self.special_edit.setMaxLength(24)
+        root.addWidget(self.special_edit)
+
+        self.note_edit = QPlainTextEdit()
+        self.note_edit.setPlaceholderText("注解：球探报告、习惯动作、伤病与体能备注…（可多行）")
+        self.note_edit.setFixedHeight(64)
+        root.addWidget(self.note_edit)
+
         root.addStretch(1)
 
         # ------- 按钮 -------
@@ -352,6 +367,9 @@ class PlayerDialog(QDialog):
         for key, combo in self.stat_combos.items():
             lv = player.level_of(key)
             combo.setCurrentIndex(LEVELS.index(lv) if lv in LEVELS else LEVELS.index("E"))
+
+        self.special_edit.setText(player.special)
+        self.note_edit.setPlainText(player.note)
 
         # 已有头像
         parent = self.parent()
@@ -397,6 +415,8 @@ class PlayerDialog(QDialog):
             "position": self.position_combo.currentText(),
             "stats": normalize_stats({k: c.currentText() for k, c in self.stat_combos.items()}),
             "avatar_source": self.avatar_source,
+            "special": self.special_edit.text().strip(),
+            "note": self.note_edit.toPlainText().strip(),
         }
 
 
@@ -516,9 +536,24 @@ class MainWindow(QMainWindow):
         self.btn_clear.clicked.connect(self._clear_lineup)
         layout.addWidget(self.btn_clear)
 
+        # 数据备份：导出 / 导入整库（含头像图片）
+        self.btn_export = QPushButton("导出")
+        self.btn_export.setObjectName("GhostBtn")
+        self.btn_export.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_export.setToolTip("导出整库备份（球员库 + 阵容 + 头像图片）为 zip")
+        self.btn_export.clicked.connect(self._export_backup)
+        layout.addWidget(self.btn_export)
+
+        self.btn_import = QPushButton("导入")
+        self.btn_import.setObjectName("GhostBtn")
+        self.btn_import.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_import.setToolTip("从 zip 备份恢复球员库与阵容")
+        self.btn_import.clicked.connect(self._import_backup)
+        layout.addWidget(self.btn_import)
+
         self.save_label = QLabel("")
         self.save_label.setObjectName("SaveHint")
-        self.save_label.setMinimumWidth(120)
+        self.save_label.setMinimumWidth(70)
         self.save_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.save_label)
 
@@ -703,6 +738,64 @@ class MainWindow(QMainWindow):
         box.setDefaultButton(QMessageBox.StandardButton.No)
         if box.exec() == QMessageBox.StandardButton.Yes:
             self.canvas.clear_lineup()
+
+    # ------------------------------------------------------------------ #
+    # 数据备份（导入 / 导出整库）
+    # ------------------------------------------------------------------ #
+    def _export_backup(self) -> None:
+        """导出整库备份：球员库 + 两种阵容 + 全部头像，压成一个 zip。"""
+        default = str(BASE_DIR / f"FC_SQUAD_backup_{time.strftime('%Y%m%d_%H%M')}.zip")
+        path, _ = QFileDialog.getSaveFileName(self, "导出整库备份", default, "备份包 (*.zip)")
+        if not path:
+            return
+        if not path.lower().endswith(".zip"):
+            path += ".zip"
+        try:
+            info = self.dm.export_bundle(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "导出失败", f"无法写入备份文件：\n{exc}")
+            return
+        QMessageBox.information(
+            self, "导出完成",
+            f"已导出 {info['players']} 名球员、{info['avatars']} 张头像、"
+            f"{info['slots']} 个阵容位置。\n\n{info['path']}",
+        )
+        self._mark_saved()
+
+    def _import_backup(self) -> None:
+        """从备份包恢复数据（会覆盖当前数据，恢复前自动备份旧数据）。"""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "导入整库备份", str(BASE_DIR), "备份包 (*.zip *.json)"
+        )
+        if not path:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("确认导入")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText("导入会覆盖当前的球员库与阵容（头像也会被替换）。\n"
+                    "当前数据会先自动备份到 data\\_before_import_时间戳\\。\n\n确定继续吗？")
+        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            info = self.dm.import_bundle(path)
+        except (ValueError, OSError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
+            QMessageBox.warning(self, "导入失败", f"备份包无法导入：\n{exc}")
+            return
+
+        # 用恢复后的数据重建界面
+        self.selected_id = ""
+        self.canvas.set_players(self.dm.players)
+        self.canvas.set_lineup(self.dm.lineups, self.dm.mode)
+        self._sync_mode_buttons(self.dm.mode)
+        self._refresh_cards()
+        self._mark_saved()
+        QMessageBox.information(
+            self, "导入完成",
+            f"已恢复 {info['players']} 名球员、{info['avatars']} 张头像。\n\n"
+            f"旧数据已备份到：\n{info['backup_dir']}",
+        )
 
     def _mark_saved(self) -> None:
         self.save_label.setText(f"已自动保存 · {time.strftime('%H:%M:%S')}")

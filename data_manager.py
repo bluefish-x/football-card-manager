@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 import uuid
+import zipfile
 from dataclasses import dataclass, field, asdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Dict, List
 
 # --------------------------------------------------------------------------- #
@@ -93,6 +95,10 @@ class Player:
     position: str
     stats: Dict[str, str] = field(default_factory=empty_stats)
     avatar: str = ""
+    #: 特殊能力（一行自由文本，直接显示在卡面上，如"左脚弧线任意球"）
+    special: str = ""
+    #: 注解 / 备注（多行自由文本，显示在 tooltip，方便记录球探报告、伤病等）
+    note: str = ""
 
     # -------- 便捷方法 -------- #
     def level_of(self, stat_key: str) -> str:
@@ -122,6 +128,8 @@ class Player:
             position=str(data.get("position", "中场")),
             stats=normalize_stats(data.get("stats", {})),
             avatar=str(data.get("avatar", "") or ""),
+            special=str(data.get("special", "") or "").strip(),
+            note=str(data.get("note", "") or "").strip(),
         )
 
 
@@ -143,6 +151,18 @@ _SEED_PLAYERS = [
     ("秦朗",   9,  "前锋", {"speed": "A", "shooting": "S", "passing": "C", "dribbling": "B", "defense": "E", "physical": "A"}),
     ("白弋",   11, "前锋", {"speed": "A", "shooting": "A", "passing": "B", "dribbling": "A", "defense": "D", "physical": "D"}),
 ]
+
+#: 示例球员的特殊能力（pid 后缀 -> 文本），让首次打开就能看到卡面上的能力标签
+_SEED_SPECIALS = {
+    "seed00": "门线反应快",
+    "seed02": "边路一条龙",
+    "seed03": "禁区铲抢精准",
+    "seed05": "后场长传调度",
+    "seed06": "直塞穿透",
+    "seed08": "小范围盘带摆脱",
+    "seed09": "左脚内切爆杆",
+    "seed10": "抢点嗅觉",
+}
 
 
 # --------------------------------------------------------------------------- #
@@ -182,11 +202,14 @@ class DataManager:
         self._load_lineup()
 
     def _load_players(self) -> None:
+        self.players = {}
         if not self.players_file.exists():
             # 首次运行：写入示例球员，保证界面不为空
             for i, (name, number, position, stats) in enumerate(_SEED_PLAYERS):
                 pid = f"seed{i:02d}"
-                self.players[pid] = Player(pid, name, number, position, normalize_stats(stats))
+                self.players[pid] = Player(pid, name, number, position,
+                                           normalize_stats(stats),
+                                           special=_SEED_SPECIALS.get(pid, ""))
             self.save_players()
             return
 
@@ -242,10 +265,12 @@ class DataManager:
     # 球员增删改
     # ------------------------------------------------------------------ #
     def add_player(self, name: str, number: int, position: str,
-                   stats: Dict[str, str], avatar_source: str = "") -> Player:
+                   stats: Dict[str, str], avatar_source: str = "",
+                   special: str = "", note: str = "") -> Player:
         """新增球员；avatar_source 为本地图片路径时会被复制进 data/avatars。"""
         pid = uuid.uuid4().hex[:10]
-        player = Player(pid, name, number, position, normalize_stats(stats))
+        player = Player(pid, name, number, position, normalize_stats(stats),
+                        special=(special or "").strip(), note=(note or "").strip())
         if avatar_source:
             player.avatar = self.import_avatar(pid, avatar_source)
         self.players[pid] = player
@@ -253,7 +278,8 @@ class DataManager:
         return player
 
     def update_player(self, pid: str, name: str, number: int, position: str,
-                      stats: Dict[str, str], avatar_source: str = "") -> Player | None:
+                      stats: Dict[str, str], avatar_source: str = "",
+                      special: str = "", note: str = "") -> Player | None:
         """编辑球员；avatar_source 非空时替换头像。"""
         player = self.players.get(pid)
         if player is None:
@@ -262,6 +288,8 @@ class DataManager:
         player.number = number
         player.position = position
         player.stats = normalize_stats(stats)
+        player.special = (special or "").strip()
+        player.note = (note or "").strip()
         if avatar_source:
             player.avatar = self.import_avatar(pid, avatar_source)
         self.save_players()
@@ -335,3 +363,115 @@ class DataManager:
         """更新某个模式的阵容并落盘。"""
         self.lineups[mode] = dict(lineup)
         self.save_lineup()
+
+    # ------------------------------------------------------------------ #
+    # 整库导入 / 导出（zip 备份，连头像图片一起打包）
+    # ------------------------------------------------------------------ #
+    def export_bundle(self, target: str | Path) -> Dict:
+        """把球员库 + 两种阵容 + 全部头像打包成一个 zip。
+
+        返回统计 {"players": n, "avatars": n, "slots": n, "path": str}。
+        """
+        target = Path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self.save_players()
+        self.save_lineup()
+
+        avatars = 0
+        tmp = target.with_name(target.name + ".part")
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.write(self.players_file, "players.json")
+            zf.write(self.lineup_file, "lineup.json")
+            if self.avatar_dir.exists():
+                for f in sorted(self.avatar_dir.iterdir()):
+                    if f.is_file():
+                        zf.write(f, f"avatars/{f.name}")
+                        avatars += 1
+            meta = {
+                "app": "FC SQUAD",
+                "kind": "full-backup",
+                "version": 1,
+                "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "players": len(self.players),
+                "avatars": avatars,
+            }
+            zf.writestr("meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
+        tmp.replace(target)
+
+        return {
+            "players": len(self.players),
+            "avatars": avatars,
+            "slots": sum(len(v) for v in self.lineups.values()),
+            "path": str(target),
+        }
+
+    def import_bundle(self, source: str | Path) -> Dict:
+        """从备份恢复数据（支持本软件导出的 .zip 整库包，或单独的 players.json）。
+
+        恢复前会把当前数据自动存到 data/_before_import_时间戳/，可随时回滚。
+        返回 {"players": n, "avatars": n, "backup_dir": str}。
+        """
+        source = Path(source)
+        if not source.exists():
+            raise ValueError("文件不存在")
+
+        suffix = source.suffix.lower()
+        avatar_blobs: Dict[str, bytes] = {}
+        lineup_raw: Dict | None = None
+
+        if suffix == ".zip":
+            with zipfile.ZipFile(source) as zf:
+                names = [n for n in zf.namelist() if not n.endswith("/")]
+                # 防 zip slip：拒绝绝对路径与 ".."
+                for n in names:
+                    p = PurePosixPath(n)
+                    if p.is_absolute() or ".." in p.parts:
+                        raise ValueError("备份包内含非法路径，已中止导入")
+                if "players.json" not in names:
+                    raise ValueError("备份包里没有 players.json，不是有效的备份")
+                raw = json.loads(zf.read("players.json").decode("utf-8"))
+                if "lineup.json" in names:
+                    lineup_raw = json.loads(zf.read("lineup.json").decode("utf-8"))
+                for n in names:
+                    if n.startswith("avatars/"):
+                        avatar_blobs[PurePosixPath(n).name] = zf.read(n)
+        elif suffix == ".json":
+            raw = json.loads(source.read_text(encoding="utf-8"))
+        else:
+            raise ValueError("只支持 .zip 整库备份或 .json 球员库文件")
+
+        items = raw.get("players", []) if isinstance(raw, dict) else raw
+        if not isinstance(items, list) or not items:
+            raise ValueError("备份中的球员数据为空或格式不正确")
+        parsed = [Player.from_dict(i) for i in items if isinstance(i, dict)]
+        if not parsed:
+            raise ValueError("备份中没有可识别的球员记录")
+
+        # 1) 先把当前数据整体备份
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        backup_dir = self.data_dir / ("_before_import_" + time.strftime("%Y%m%d_%H%M%S"))
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        for f in (self.players_file, self.lineup_file):
+            if f.exists():
+                shutil.copy2(f, backup_dir / f.name)
+        if self.avatar_dir.exists():
+            shutil.copytree(self.avatar_dir, backup_dir / "avatars", dirs_exist_ok=True)
+
+        # 2) 重建头像目录（旧头像一律清掉，避免与新数据混在一起）
+        shutil.rmtree(self.avatar_dir, ignore_errors=True)
+        self.avatar_dir.mkdir(parents=True, exist_ok=True)
+        for name, blob in avatar_blobs.items():
+            try:
+                (self.avatar_dir / name).write_bytes(blob)
+            except OSError as exc:
+                print(f"[DataManager] 写入头像失败 {name}: {exc}")
+
+        # 3) 写入 JSON 并重新加载
+        self._write_json(self.players_file,
+                         {"version": 1, "players": [p.to_dict() for p in sorted(parsed, key=lambda x: (x.number, x.name))]})
+        if lineup_raw is not None:
+            self._write_json(self.lineup_file, lineup_raw)
+        self.load()
+
+        return {"players": len(self.players), "avatars": len(avatar_blobs),
+                "backup_dir": str(backup_dir)}
