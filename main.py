@@ -1,0 +1,721 @@
+# -*- coding: utf-8 -*-
+"""main.py —— 程序主入口与主窗口
+
+结构：
+    MainWindow    主窗口：顶部工具栏 + 左侧球员列表面板 + 右侧阵容画布
+    PlayerDialog  球员新增/编辑对话框（姓名、号码、位置、头像、6 项属性等级）
+    AvatarPreview 对话框内的头像预览控件
+    main()        程序入口
+
+运行：python main.py
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+
+from PyQt6.QtCore import QRectF, QSize, Qt, QTimer
+from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtWidgets import (
+    QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox,
+    QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QLineEdit, QLayout, QMainWindow, QMessageBox, QPushButton, QScrollArea,
+    QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+)
+
+from data_manager import (
+    DataManager, LEVEL_COLORS, LEVELS, MODE_5, MODE_11, POSITIONS, Player,
+    STAT_KEYS, STAT_LABELS, normalize_stats,
+)
+from lineup_canvas import LineupCanvas
+from player_card import PlayerCard, level_icon, paint_avatar
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+
+# --------------------------------------------------------------------------- #
+# 全局深色主题样式表
+# --------------------------------------------------------------------------- #
+GLOBAL_QSS = """
+QWidget {
+    font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC";
+    color: #d7e3f0;
+    font-size: 13px;
+}
+QMainWindow, QWidget#Root { background: #0a0e13; }
+
+/* ---------- 顶部工具栏 ---------- */
+QWidget#TopBar {
+    background: #101822;
+    border-bottom: 1px solid #1d2a38;
+}
+QLabel#BrandMark {
+    background: #22c55e;
+    color: #06110a;
+    font-size: 15px;
+    font-weight: 900;
+    border-radius: 9px;
+    padding: 6px 9px;
+}
+QLabel#BrandTitle { font-size: 17px; font-weight: 800; color: #f1f7fd; letter-spacing: 1px; }
+QLabel#BrandSub { font-size: 11px; color: #6b8098; }
+
+QPushButton#ModeBtn {
+    background: #16202c;
+    color: #8ea3b9;
+    border: 1px solid #243244;
+    border-radius: 9px;
+    padding: 8px 18px;
+    font-weight: 600;
+}
+QPushButton#ModeBtn:hover { background: #1c2836; color: #cfe0f0; }
+QPushButton#ModeBtn:checked {
+    background: #22c55e;
+    color: #05130a;
+    border: 1px solid #2ee06a;
+}
+
+QPushButton#PrimaryBtn {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2ee06a, stop:1 #17a94f);
+    color: #05130a;
+    border: none;
+    border-radius: 9px;
+    padding: 9px 20px;
+    font-weight: 800;
+}
+QPushButton#PrimaryBtn:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #45ef80, stop:1 #1ec25c); }
+QPushButton#PrimaryBtn:pressed { background: #159a45; }
+
+QPushButton#GhostBtn {
+    background: transparent;
+    color: #8ea3b9;
+    border: 1px solid #243244;
+    border-radius: 9px;
+    padding: 8px 16px;
+}
+QPushButton#GhostBtn:hover { background: #16202c; color: #d7e3f0; border-color: #35485e; }
+
+QLabel#SaveHint { color: #6b8098; font-size: 11px; }
+
+/* ---------- 左侧面板 ---------- */
+QWidget#SidePanel { background: #0d131b; border-right: 1px solid #1a2431; }
+QLabel#PanelTitle { font-size: 15px; font-weight: 700; color: #e9f2fb; }
+QLabel#CountBadge {
+    background: #1b2734; color: #7fdba5;
+    border-radius: 9px; padding: 2px 9px; font-size: 11px; font-weight: 700;
+}
+QLineEdit#Search {
+    background: #141d28;
+    border: 1px solid #22303f;
+    border-radius: 9px;
+    padding: 8px 12px;
+    color: #d7e3f0;
+    selection-background-color: #22c55e;
+    selection-color: #04120a;
+}
+QLineEdit#Search:focus { border: 1px solid #2f7d55; }
+QLabel#EmptyHint { color: #55677c; font-size: 12px; padding: 30px 8px; }
+
+/* ---------- 滚动区与滚动条 ---------- */
+QScrollArea { border: none; background: transparent; }
+QScrollArea > QWidget > QWidget { background: transparent; }
+QScrollBar:vertical { background: transparent; width: 9px; margin: 2px 0; }
+QScrollBar::handle:vertical { background: #22303f; border-radius: 4px; min-height: 32px; }
+QScrollBar::handle:vertical:hover { background: #2f4256; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+
+/* ---------- 对话框通用控件 ---------- */
+QDialog { background: #101822; }
+QLabel#FieldLabel { color: #8ea3b9; }
+QLabel#SectionTitle { color: #e9f2fb; font-weight: 700; font-size: 14px; }
+QLineEdit, QSpinBox, QComboBox {
+    background: #16202c;
+    border: 1px solid #243244;
+    border-radius: 8px;
+    padding: 7px 10px;
+    color: #e3eef8;
+    min-height: 18px;
+}
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border: 1px solid #2f7d55; }
+QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }
+QComboBox::drop-down { border: none; width: 22px; }
+QComboBox QAbstractItemView {
+    background: #141d28;
+    border: 1px solid #243244;
+    selection-background-color: #22303f;
+    selection-color: #ffffff;
+    outline: none;
+}
+QPushButton#DialogBtn {
+    background: #16202c; color: #c7d8e8;
+    border: 1px solid #243244; border-radius: 8px;
+    padding: 8px 20px; font-weight: 600;
+}
+QPushButton#DialogBtn:hover { background: #1d2a38; }
+QPushButton#DialogBtn[primary="true"] {
+    background: #22c55e; color: #05130a; border: none;
+}
+QPushButton#DialogBtn[primary="true"]:hover { background: #2ee06a; }
+
+QMenu{background:#151f2b;color:#dbe7f3;border:1px solid #2a3849;padding:6px;}
+QMenu::item{padding:7px 22px 7px 14px;border-radius:6px;}
+QMenu::item:selected{background:#243346;}
+QMenu::item:disabled{color:#5f7186;}
+
+QToolTip {
+    background: #1b2734; color: #dbe7f3;
+    border: 1px solid #2a3849; padding: 5px 8px;
+}
+"""
+
+
+# --------------------------------------------------------------------------- #
+# 头像预览控件
+# --------------------------------------------------------------------------- #
+
+class AvatarPreview(QWidget):
+    """对话框内 92x92 的圆角头像预览。"""
+
+    def __init__(self, size: int = 92, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._path = ""
+        self._text = ""
+        self.setFixedSize(size, size)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return self.size()
+
+    def set_avatar(self, path: str, text: str = "") -> None:
+        self._path = path
+        self._text = text
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        paint_avatar(p, rect, 14.0, self._path, self._text)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255, 45), 1.0))
+        p.drawRoundedRect(rect, 14.0, 14.0)
+
+
+# --------------------------------------------------------------------------- #
+# 球员新增 / 编辑对话框
+# --------------------------------------------------------------------------- #
+
+class PlayerDialog(QDialog):
+    """球员信息编辑框。
+
+    字段：姓名、球衣号码、场上位置、头像（jpg/png）、6 项属性等级。
+    通过 :meth:`get_data` 取回结果，由主窗口写入 DataManager。
+    """
+
+    def __init__(self, parent: QWidget | None = None, player: Player | None = None,
+                 existing_numbers: set[int] | None = None):
+        super().__init__(parent)
+        self.player = player
+        self.existing_numbers = existing_numbers or set()
+        self.avatar_source = ""      # 本次新选择的本地图片路径
+        self._avatar_abs = ""        # 已有头像的绝对路径
+
+        self.setWindowTitle("编辑球员" if player else "新增球员")
+        self.setModal(True)
+        self.setMinimumWidth(470)
+
+        self._build_ui()
+        if player is not None:
+            self._load_player(player)
+
+    # ------------------------------------------------------------------ #
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(16)
+
+        # ------- 顶部：头像 + 基础信息 -------
+        top = QHBoxLayout()
+        top.setSpacing(16)
+
+        avatar_col = QVBoxLayout()
+        avatar_col.setSpacing(8)
+        self.preview = AvatarPreview(96)
+        avatar_col.addWidget(self.preview, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(6)
+        self.btn_pick = QPushButton("选择图片")
+        self.btn_pick.setObjectName("DialogBtn")
+        self.btn_pick.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_pick.setStyleSheet("padding:5px 10px;font-size:11px;")
+        self.btn_pick.clicked.connect(self._pick_avatar)
+
+        self.btn_clear = QPushButton("清除")
+        self.btn_clear.setObjectName("DialogBtn")
+        self.btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_clear.setStyleSheet("padding:5px 10px;font-size:11px;")
+        self.btn_clear.clicked.connect(self._clear_avatar)
+
+        btn_row.addWidget(self.btn_pick)
+        btn_row.addWidget(self.btn_clear)
+        avatar_col.addLayout(btn_row)
+        top.addLayout(avatar_col)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("例如：林浩然")
+        self.name_edit.setMaxLength(16)
+        self.name_edit.setMaximumWidth(230)
+
+        self.number_spin = QSpinBox()
+        self.number_spin.setRange(0, 99)
+        self.number_spin.setValue(7)
+        self.number_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.number_spin.setMaximumWidth(230)
+
+        self.position_combo = QComboBox()
+        self.position_combo.addItems(POSITIONS)
+        self.position_combo.setMaximumWidth(230)
+
+        form.addRow(self._label("姓名"), self.name_edit)
+        form.addRow(self._label("球衣号码"), self.number_spin)
+        form.addRow(self._label("场上位置"), self.position_combo)
+        top.addLayout(form, 1)
+        root.addLayout(top)
+
+        # ------- 属性等级 -------
+        root.addWidget(self._section_title("属性等级（S 最高 → E 最低）"))
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(10)
+        self.stat_combos: dict[str, QComboBox] = {}
+        for i, key in enumerate(STAT_KEYS):
+            row, col = divmod(i, 2)
+            combo = QComboBox()
+            for level in LEVELS:
+                combo.addItem(level_icon(LEVEL_COLORS[level], 13), level)
+            combo.setCurrentIndex(LEVELS.index("C"))
+            combo.setMinimumWidth(96)
+            combo.setMaximumWidth(150)
+            self.stat_combos[key] = combo
+            grid.addWidget(self._label(STAT_LABELS[key]), row, col * 2)
+            grid.addWidget(combo, row, col * 2 + 1)
+        root.addLayout(grid)
+
+        root.addStretch(1)
+
+        # ------- 按钮 -------
+        btn_box = QDialogButtonBox()
+        self.btn_ok = btn_box.addButton("保存", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.btn_ok.setObjectName("DialogBtn")
+        self.btn_ok.setProperty("primary", True)
+        self.btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cancel = btn_box.addButton("取消", QDialogButtonBox.ButtonRole.RejectRole)
+        self.btn_cancel.setObjectName("DialogBtn")
+        self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_box.accepted.connect(self._on_accept)
+        btn_box.rejected.connect(self.reject)
+        root.addWidget(btn_box)
+
+    @staticmethod
+    def _label(text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setObjectName("FieldLabel")
+        return lbl
+
+    @staticmethod
+    def _section_title(text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setObjectName("SectionTitle")
+        return lbl
+
+    # ------------------------------------------------------------------ #
+    def _load_player(self, player: Player) -> None:
+        self.name_edit.setText(player.name)
+        self.number_spin.setValue(player.number)
+        idx = self.position_combo.findText(player.position)
+        if idx >= 0:
+            self.position_combo.setCurrentIndex(idx)
+        for key, combo in self.stat_combos.items():
+            lv = player.level_of(key)
+            combo.setCurrentIndex(LEVELS.index(lv) if lv in LEVELS else LEVELS.index("E"))
+
+        # 已有头像
+        parent = self.parent()
+        if isinstance(parent, QMainWindow) and hasattr(parent, "dm"):
+            self._avatar_abs = parent.dm.avatar_abs(player)   # type: ignore[attr-defined]
+        self.preview.set_avatar(self._avatar_abs, player.name)
+        self.name_edit.textChanged.connect(lambda t: self.preview.set_avatar(
+            self.avatar_source or self._avatar_abs, t))
+
+    def _pick_avatar(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择球员头像", str(BASE_DIR), "图片文件 (*.png *.jpg *.jpeg)"
+        )
+        if not path:
+            return
+        self.avatar_source = path
+        self.preview.set_avatar(path, self.name_edit.text())
+
+    def _clear_avatar(self) -> None:
+        self.avatar_source = ""
+        self._avatar_abs = ""
+        self.preview.set_avatar("", self.name_edit.text())
+
+    # ------------------------------------------------------------------ #
+    def _on_accept(self) -> None:
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "信息不完整", "请填写球员姓名。")
+            self.name_edit.setFocus()
+            return
+        number = self.number_spin.value()
+        if number in self.existing_numbers:
+            QMessageBox.warning(self, "号码冲突", f"号码 {number} 已被其他球员占用，请更换。")
+            self.number_spin.setFocus()
+            return
+        self.accept()
+
+    def get_data(self) -> dict:
+        """返回可直接传给 DataManager 的参数字典。"""
+        return {
+            "name": self.name_edit.text().strip(),
+            "number": self.number_spin.value(),
+            "position": self.position_combo.currentText(),
+            "stats": normalize_stats({k: c.currentText() for k, c in self.stat_combos.items()}),
+            "avatar_source": self.avatar_source,
+        }
+
+
+# --------------------------------------------------------------------------- #
+# 主窗口
+# --------------------------------------------------------------------------- #
+
+class MainWindow(QMainWindow):
+    """三区布局主窗口：顶部工具栏 / 左侧球员库 / 右侧阵容画布。"""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("FC SQUAD · 足球球员卡与阵容管理")
+        self.resize(1380, 880)
+        self.setMinimumSize(1120, 720)
+
+        # 数据层
+        self.dm = DataManager(DATA_DIR)
+        self.dm.load()
+
+        self.selected_id: str = ""
+        self.cards: dict[str, PlayerCard] = {}
+
+        self._build_ui()
+
+        # 把数据灌入界面
+        self.canvas.set_players(self.dm.players)
+        self.canvas.set_lineup(self.dm.lineups, self.dm.mode)
+        self._sync_mode_buttons(self.dm.mode)
+        self._refresh_cards()
+        self.save_label.setText("数据已加载")
+
+    # ------------------------------------------------------------------ #
+    # 界面搭建
+    # ------------------------------------------------------------------ #
+    def _build_ui(self) -> None:
+        root = QWidget()
+        root.setObjectName("Root")
+        root_layout = QVBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        root_layout.addWidget(self._build_topbar())
+
+        content = QHBoxLayout()
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(0)
+        content.addWidget(self._build_side_panel())
+
+        self.canvas = LineupCanvas(self.dm.avatar_abs)
+        self.canvas.lineup_changed.connect(self._on_lineup_changed)
+        content.addWidget(self.canvas, 1)
+
+        root_layout.addLayout(content, 1)
+        self.setCentralWidget(root)
+
+    def _build_topbar(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("TopBar")
+        bar.setFixedHeight(74)
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(20, 0, 20, 0)
+        layout.setSpacing(14)
+
+        mark = QLabel("FC")
+        mark.setObjectName("BrandMark")
+        mark.setFixedHeight(32)
+        layout.addWidget(mark)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(1)
+        title = QLabel("FC SQUAD")
+        title.setObjectName("BrandTitle")
+        sub = QLabel("足球球员卡与阵容管理")
+        sub.setObjectName("BrandSub")
+        title_col.addWidget(title)
+        title_col.addWidget(sub)
+        layout.addLayout(title_col)
+
+        layout.addStretch(1)
+
+        # 模式切换（互斥按钮组）
+        self.mode_group = QButtonGroup(self)
+        self.mode_group.setExclusive(True)
+        self.btn_mode_11 = QPushButton("十一人制")
+        self.btn_mode_5 = QPushButton("五人制")
+        for btn, mode in ((self.btn_mode_11, MODE_11), (self.btn_mode_5, MODE_5)):
+            btn.setObjectName("ModeBtn")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.mode_group.addButton(btn)
+            layout.addWidget(btn)
+        self.btn_mode_11.clicked.connect(lambda: self._switch_mode(MODE_11))
+        self.btn_mode_5.clicked.connect(lambda: self._switch_mode(MODE_5))
+
+        sep = QFrame()
+        sep.setFixedWidth(1)
+        sep.setStyleSheet("background:#1d2a38;")
+        sep.setFixedHeight(28)
+        layout.addWidget(sep)
+
+        self.btn_add = QPushButton("+  新增球员")
+        self.btn_add.setObjectName("PrimaryBtn")
+        self.btn_add.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_add.clicked.connect(self._add_player)
+        layout.addWidget(self.btn_add)
+
+        self.btn_clear = QPushButton("清空阵容")
+        self.btn_clear.setObjectName("GhostBtn")
+        self.btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_clear.clicked.connect(self._clear_lineup)
+        layout.addWidget(self.btn_clear)
+
+        self.save_label = QLabel("")
+        self.save_label.setObjectName("SaveHint")
+        self.save_label.setMinimumWidth(120)
+        self.save_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.save_label)
+
+        return bar
+
+    def _build_side_panel(self) -> QWidget:
+        panel = QWidget()
+        panel.setObjectName("SidePanel")
+        panel.setFixedWidth(362)
+
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(18, 18, 12, 18)
+        layout.setSpacing(12)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        title = QLabel("球员库")
+        title.setObjectName("PanelTitle")
+        self.count_badge = QLabel("0")
+        self.count_badge.setObjectName("CountBadge")
+        head.addWidget(title)
+        head.addWidget(self.count_badge)
+        head.addStretch(1)
+        layout.addLayout(head)
+
+        self.search_edit = QLineEdit()
+        self.search_edit.setObjectName("Search")
+        self.search_edit.setPlaceholderText("搜索姓名 / 号码 / 位置…")
+        self.search_edit.textChanged.connect(lambda _t: self._refresh_cards())
+        layout.addWidget(self.search_edit)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        container = QWidget()
+        self.cards_container = container
+        self.cards_layout = QVBoxLayout(container)
+        self.cards_layout.setContentsMargins(2, 2, 6, 2)
+        self.cards_layout.setSpacing(12)
+        # 让布局自动维护容器最小高度（SetMinimumSize），
+        # 否则 QScrollArea(widgetResizable=True) 会把内容压到视口高度。
+        self.cards_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        self.cards_layout.addStretch(1)
+        self.scroll.setWidget(container)
+        layout.addWidget(self.scroll, 1)
+
+        return panel
+
+    # ------------------------------------------------------------------ #
+    # 球员列表刷新
+    # ------------------------------------------------------------------ #
+    def _refresh_cards(self) -> None:
+        """按搜索词与当前阵容状态重建左侧卡片列表。"""
+        bar = self.scroll.verticalScrollBar()
+        keep = bar.value()
+
+        while self.cards_layout.count():
+            item = self.cards_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self.cards.clear()
+
+        keyword = self.search_edit.text().strip().lower()
+        on_field = set(self.dm.lineups[self.canvas.mode].values())
+
+        visible = []
+        for p in self.dm.players.values():
+            haystack = f"{p.name} {p.number} {p.position}".lower()
+            if keyword and keyword not in haystack:
+                continue
+            visible.append(p)
+        visible.sort(key=lambda p: (POSITIONS.index(p.position) if p.position in POSITIONS else 99, p.number))
+
+        self.count_badge.setText(str(len(visible)))
+
+        if visible:
+            for p in visible:
+                card = PlayerCard(p, self.dm.avatar_abs(p))
+                card.set_on_field(p.id in on_field)
+                card.set_selected(p.id == self.selected_id)
+                card.clicked.connect(self._select_player)
+                card.double_clicked.connect(self._edit_player)
+                card.edit_requested.connect(self._edit_player)
+                card.delete_requested.connect(self._delete_player)
+                self.cards_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignHCenter)
+                self.cards[p.id] = card
+        else:
+            hint = QLabel("没有匹配的球员。\n点击右上角「+ 新增球员」创建新的卡面。")
+            hint.setObjectName("EmptyHint")
+            hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            hint.setWordWrap(True)
+            self.cards_layout.addWidget(hint)
+
+        self.cards_layout.addStretch(1)
+
+        # 布局已设置 SetMinimumSize 约束，这里再主动刷新一次容器几何
+        self.cards_layout.activate()
+        self.cards_container.updateGeometry()
+        self.cards_container.adjustSize()
+
+        QTimer.singleShot(0, lambda: bar.setValue(min(keep, bar.maximum())))
+
+    def _select_player(self, pid: str) -> None:
+        """只在已建好的卡片之间切换选中态，避免重建控件打断拖拽。"""
+        self.selected_id = pid
+        for card in self.cards.values():
+            card.set_selected(card.player.id == pid)
+
+    # ------------------------------------------------------------------ #
+    # 球员增删改
+    # ------------------------------------------------------------------ #
+    def _add_player(self) -> None:
+        dlg = PlayerDialog(self, None, {p.number for p in self.dm.players.values()})
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.dm.add_player(**dlg.get_data())
+            self._after_players_changed()
+            self._mark_saved()
+
+    def _edit_player(self, pid: str) -> None:
+        player = self.dm.players.get(pid)
+        if player is None:
+            return
+        numbers = {p.number for p in self.dm.players.values() if p.id != pid}
+        dlg = PlayerDialog(self, player, numbers)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.dm.update_player(pid, **dlg.get_data())
+            self._after_players_changed()
+            self._mark_saved()
+
+    def _delete_player(self, pid: str) -> None:
+        player = self.dm.players.get(pid)
+        if player is None:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("删除球员")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText(f"确定删除球员「{player.name}」吗？\n该球员会同时从阵容中移除。")
+        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return
+        self.dm.delete_player(pid)
+        if self.selected_id == pid:
+            self.selected_id = ""
+        self._after_players_changed()
+        self._mark_saved()
+
+    def _after_players_changed(self) -> None:
+        """球员库变化后：同步画布与列表。"""
+        self.canvas.set_players(self.dm.players)
+        self.canvas.set_lineup(self.dm.lineups, self.canvas.mode)
+        self._refresh_cards()
+
+    # ------------------------------------------------------------------ #
+    # 阵容 / 模式
+    # ------------------------------------------------------------------ #
+    def _on_lineup_changed(self, mode: str, lineup: dict) -> None:
+        self.dm.set_lineup(mode, lineup)
+        self._refresh_cards()          # 刷新"已上场"标记
+        self._mark_saved()
+
+    def _switch_mode(self, mode: str) -> None:
+        self.canvas.set_mode(mode)
+        self.dm.mode = mode
+        self.dm.save_lineup()
+        self._refresh_cards()
+        self._mark_saved()
+
+    def _sync_mode_buttons(self, mode: str) -> None:
+        self.btn_mode_11.setChecked(mode == MODE_11)
+        self.btn_mode_5.setChecked(mode == MODE_5)
+
+    def _clear_lineup(self) -> None:
+        if not self.dm.lineups[self.canvas.mode]:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("清空阵容")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText("确定清空当前模式下的全部阵容位置吗？")
+        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        if box.exec() == QMessageBox.StandardButton.Yes:
+            self.canvas.clear_lineup()
+
+    def _mark_saved(self) -> None:
+        self.save_label.setText(f"已自动保存 · {time.strftime('%H:%M:%S')}")
+
+
+# --------------------------------------------------------------------------- #
+# 入口
+# --------------------------------------------------------------------------- #
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    app.setApplicationName("FC SQUAD")
+    app.setStyleSheet(GLOBAL_QSS)
+
+    # 基础字体（QSS 无法覆盖的自绘控件依赖它）
+    font = QFont("Microsoft YaHei UI")
+    font.setPixelSize(13)
+    app.setFont(font)
+
+    win = MainWindow()
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

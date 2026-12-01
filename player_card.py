@@ -1,0 +1,417 @@
+# -*- coding: utf-8 -*-
+"""player_card.py —— 球员卡自定义组件
+
+对外提供：
+* PlayerCard        —— 左侧球员列表面板中使用的大卡（头像在上部、属性色块在下部）
+* paint_avatar()    —— 头像绘制工具函数（支持圆角裁剪与无头像占位）
+* get_avatar_pixmap() —— 带缓存的头像加载
+
+视觉参考 FC 足球游戏球员卡：深色渐变底、圆角头像、号码徽章、等级色块。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Dict, Optional
+
+from PyQt6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import (
+    QColor, QDrag, QFont, QFontMetricsF, QLinearGradient, QPainter,
+    QPainterPath, QPen, QPixmap, QIcon,
+)
+from PyQt6.QtWidgets import QApplication, QMenu, QSizePolicy, QWidget
+
+from data_manager import (
+    LEVEL_COLORS, LEVELS, Player, STAT_KEYS, STAT_LABELS,
+)
+
+# --------------------------------------------------------------------------- #
+# 主题色（与 main.py 的全局 QSS 保持一致）
+# --------------------------------------------------------------------------- #
+COL_BG_TOP = "#1c2734"
+COL_BG_BOTTOM = "#0e151e"
+COL_BORDER = "#2a3849"
+COL_TEXT = "#eef4fb"
+COL_SUBTEXT = "#93a7bc"
+COL_ACCENT = "#22c55e"
+COL_HOVER = "#f0c674"
+
+#: 拖拽用的 MIME 类型，与 lineup_canvas 约定的数据格式
+MIME_PLAYER_ID = "application/x-player-id"
+
+_AVATAR_CACHE: Dict[str, QPixmap] = {}
+
+
+# --------------------------------------------------------------------------- #
+# 头像工具
+# --------------------------------------------------------------------------- #
+
+def get_avatar_pixmap(path: str) -> Optional[QPixmap]:
+    """加载头像并缓存；路径无效返回 None。"""
+    if not path:
+        return None
+    if path in _AVATAR_CACHE:
+        return _AVATAR_CACHE[path]
+    p = Path(path)
+    if not p.exists():
+        return None
+    pm = QPixmap(str(p))
+    if pm.isNull():
+        return None
+    _AVATAR_CACHE[path] = pm
+    return pm
+
+
+def paint_avatar(painter: QPainter, rect: QRectF, radius: float,
+                 path: str, fallback_text: str = "") -> None:
+    """在指定矩形内绘制圆角头像；无图时绘制渐变底色 + 人形剪影 + 首字。"""
+    clip = QPainterPath()
+    clip.addRoundedRect(rect, radius, radius)
+
+    painter.save()
+    painter.setClipPath(clip)
+
+    pm = get_avatar_pixmap(path)
+    if pm is not None:
+        # 等比放大到铺满矩形，再居中裁剪
+        scaled = pm.scaled(
+            int(rect.width() * 1.6), int(rect.height() * 1.6),
+            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        sx = rect.center().x() - scaled.width() / 2.0
+        sy = rect.center().y() - scaled.height() / 2.0
+        painter.drawPixmap(QPointF(sx, sy), scaled)
+    else:
+        # 无头像：深色渐变 + 人形剪影
+        grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        grad.setColorAt(0.0, QColor("#2b3d52"))
+        grad.setColorAt(1.0, QColor("#16212e"))
+        painter.fillPath(clip, grad)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 38))
+        head_r = rect.width() * 0.155
+        cx = rect.center().x()
+        head_y = rect.top() + rect.height() * 0.34
+        painter.drawEllipse(QPointF(cx, head_y), head_r, head_r)
+        body_w = rect.width() * 0.46
+        body_h = rect.height() * 0.40
+        body = QRectF(cx - body_w / 2.0, head_y + head_r * 1.25, body_w, body_h)
+        painter.drawRoundedRect(body, body_w * 0.45, body_w * 0.45)
+
+        if fallback_text:
+            painter.setPen(QColor(255, 255, 255, 60))
+            f = QFont("Microsoft YaHei UI")
+            f.setPixelSize(max(14, int(rect.width() * 0.42)))
+            f.setWeight(QFont.Weight.Black)
+            painter.setFont(f)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, fallback_text[:1])
+    painter.restore()
+
+
+def level_icon(color_hex: str, size: int = 14) -> QIcon:
+    """生成等级色块图标，用于下拉框/菜单中的色标。"""
+    pm = QPixmap(size + 6, size + 6)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(color_hex))
+    p.drawRoundedRect(QRectF(2, 2, size, size), 3, 3)
+    p.end()
+    return QIcon(pm)
+
+
+# --------------------------------------------------------------------------- #
+# 球员卡
+# --------------------------------------------------------------------------- #
+
+class PlayerCard(QWidget):
+    """球员卡组件（列表与详情通用）。
+
+    布局：左侧圆角头像（右下角带号码徽章），右侧姓名 + 位置胶囊，
+    底部一行 6 个等级色块（块内上方为等级字母、下方为属性中文名）。
+
+    signals:
+        clicked          —— 单击卡片，携带球员 id（用于选中态同步）
+        double_clicked   —— 双击卡片，携带球员 id（用于打开编辑框）
+        edit_requested   —— 右键菜单选择"编辑"
+        delete_requested —— 右键菜单选择"删除"
+    """
+
+    clicked = pyqtSignal(str)
+    double_clicked = pyqtSignal(str)
+    edit_requested = pyqtSignal(str)
+    delete_requested = pyqtSignal(str)
+
+    CARD_W = 300
+    CARD_H = 194
+
+    def __init__(self, player: Player, avatar_path: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.player = player
+        self.avatar_path = avatar_path
+
+        self._hover = False
+        self._selected = False
+        self._on_field = False
+        self._press_pos: Optional[QPoint] = None
+
+        self.setFixedSize(self.CARD_W, self.CARD_H)
+        # 自定义控件必须显式声明尺寸策略与 sizeHint，
+        # 否则 QVBoxLayout 会按 sizeHint(-1,-1) 把它当成 0 高压缩。
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
+        self.setToolTip(f"{player.name}  ·  {player.position}  ·  #{player.number}")
+
+    # ------------------------- 外部状态 ------------------------- #
+    def sizeHint(self) -> QSize:  # noqa: N802
+        """告诉布局系统卡片的固定尺寸。"""
+        return QSize(self.CARD_W, self.CARD_H)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(self.CARD_W, self.CARD_H)
+
+    def set_selected(self, selected: bool) -> None:
+        """设置选中态（绿色描边），由主窗口统一管理互斥选中。"""
+        if self._selected != selected:
+            self._selected = selected
+            self.update()
+
+    def set_on_field(self, on_field: bool) -> None:
+        """标记该球员是否已在当前阵容中（左侧显示绿色竖条）。"""
+        if self._on_field != on_field:
+            self._on_field = on_field
+            self.update()
+
+    # ------------------------- 绘制 ------------------------- #
+    def enterEvent(self, event):  # noqa: N802
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):  # noqa: N802
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+        rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        radius = 14.0
+
+        # ---------- 卡片背景 ----------
+        grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        if self._selected:
+            grad.setColorAt(0.0, QColor("#243448"))
+            grad.setColorAt(1.0, QColor("#131d28"))
+        elif self._hover:
+            grad.setColorAt(0.0, QColor(COL_BG_TOP).lighter(112))
+            grad.setColorAt(1.0, QColor(COL_BG_BOTTOM).lighter(108))
+        else:
+            grad.setColorAt(0.0, QColor(COL_BG_TOP))
+            grad.setColorAt(1.0, QColor(COL_BG_BOTTOM))
+
+        p.setBrush(grad)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(rect, radius, radius)
+
+        # 顶部装饰光带：取综合等级色
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, radius, radius)
+        p.setClipPath(clip)
+        top_grad = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.top())
+        c = QColor(LEVEL_COLORS[self.player.overall_level()])
+        c.setAlpha(230)
+        top_grad.setColorAt(0.0, c)
+        c2 = QColor(c)
+        c2.setAlpha(0)
+        top_grad.setColorAt(1.0, c2)
+        p.setBrush(top_grad)
+        p.drawRect(QRectF(rect.left(), rect.top(), rect.width(), 3.0))
+        p.restore()
+
+        # ---------- 头像 ----------
+        pad = 12.0
+        avatar_rect = QRectF(rect.left() + pad, rect.top() + pad + 2, 118, 118)
+        paint_avatar(p, avatar_rect, 11.0, self.avatar_path, self.player.name)
+
+        # 头像描边
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255, 34), 1.0))
+        p.drawRoundedRect(avatar_rect, 11.0, 11.0)
+
+        # ---------- 号码徽章 ----------
+        badge_c = QPointF(avatar_rect.right() - 4, avatar_rect.bottom() - 4)
+        badge_r = 21.0
+        p.setBrush(QColor("#0a1017"))
+        p.setPen(QPen(QColor(255, 255, 255, 52), 1.4))
+        p.drawEllipse(badge_c, badge_r, badge_r)
+        p.setPen(QColor("#ffffff"))
+        num_font = QFont("Microsoft YaHei UI")
+        num_font.setPixelSize(18)
+        num_font.setWeight(QFont.Weight.Bold)
+        p.setFont(num_font)
+        p.drawText(QRectF(badge_c.x() - badge_r, badge_c.y() - badge_r, badge_r * 2, badge_r * 2),
+                   Qt.AlignmentFlag.AlignCenter, str(self.player.number))
+
+        # ---------- 右侧信息区 ----------
+        info_x = avatar_rect.right() + 14
+        info_w = rect.right() - pad - info_x
+
+        # 姓名
+        name_font = QFont("Microsoft YaHei UI")
+        name_font.setPixelSize(19)
+        name_font.setWeight(QFont.Weight.DemiBold)
+        p.setFont(name_font)
+        p.setPen(QColor(COL_TEXT))
+        fm = QFontMetricsF(name_font)
+        elided = fm.elidedText(self.player.name, Qt.TextElideMode.ElideRight, info_w)
+        p.drawText(QRectF(info_x, rect.top() + 16, info_w, 28),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided)
+
+        # 位置胶囊
+        pos_font = QFont("Microsoft YaHei UI")
+        pos_font.setPixelSize(11)
+        pos_font.setWeight(QFont.Weight.DemiBold)
+        p.setFont(pos_font)
+        fm2 = QFontMetricsF(pos_font)
+        pill_w = min(info_w, fm2.horizontalAdvance(self.player.position) + 26)
+        pill = QRectF(info_x, rect.top() + 50, pill_w, 24)
+        p.setBrush(QColor(255, 255, 255, 16))
+        p.setPen(QPen(QColor(255, 255, 255, 40), 1.0))
+        p.drawRoundedRect(pill, 12, 12)
+        p.setPen(QColor(COL_SUBTEXT).lighter(115))
+        p.drawText(pill, Qt.AlignmentFlag.AlignCenter, self.player.position)
+
+        # 综合等级角标文字
+        p.setFont(pos_font)
+        p.setPen(QColor(COL_SUBTEXT))
+        p.drawText(QRectF(info_x, rect.top() + 84, info_w, 20),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   f"综合 {self.player.overall_level()}")
+
+        # ---------- 属性色块行 ----------
+        row_y = rect.top() + 144.0
+        row_h = 38.0
+        total_w = rect.width() - pad * 2
+        gap = 5.0
+        block_w = (total_w - gap * 5) / 6.0
+
+        for i, key in enumerate(STAT_KEYS):
+            level = self.player.level_of(key)
+            color = QColor(LEVEL_COLORS[level])
+            bx = rect.left() + pad + i * (block_w + gap)
+            block = QRectF(bx, row_y, block_w, row_h)
+
+            # 色块本体（带一点纵向渐变，避免死板）
+            block_grad = QLinearGradient(block.topLeft(), block.bottomLeft())
+            block_grad.setColorAt(0.0, color.lighter(112))
+            block_grad.setColorAt(1.0, color)
+            p.setBrush(block_grad)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(block, 7, 7)
+
+            # 等级字母（带深色底部阴影，保证浅色块上也可读）
+            letter_font = QFont("Microsoft YaHei UI")
+            letter_font.setPixelSize(16)
+            letter_font.setWeight(QFont.Weight.Black)
+            p.setFont(letter_font)
+            p.setPen(QColor(0, 0, 0, 80))
+            p.drawText(block.adjusted(0.8, -8.8, 0, 0), Qt.AlignmentFlag.AlignCenter, level)
+            p.setPen(QColor("#ffffff"))
+            p.drawText(block.adjusted(0, -9.6, 0, 0), Qt.AlignmentFlag.AlignCenter, level)
+
+            # 属性名
+            label_font = QFont("Microsoft YaHei UI")
+            label_font.setPixelSize(9)
+            label_font.setWeight(QFont.Weight.DemiBold)
+            p.setFont(label_font)
+            p.setPen(QColor(255, 255, 255, 235))
+            p.drawText(QRectF(block.left(), block.top() + 20, block.width(), 15),
+                       Qt.AlignmentFlag.AlignCenter, STAT_LABELS[key])
+
+        # ---------- 边框 / 场上标记 ----------
+        if self._selected:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(COL_ACCENT), 2.0))
+            p.drawRoundedRect(rect, radius, radius)
+        elif self._hover:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(COL_HOVER).darker(115), 1.4))
+            p.drawRoundedRect(rect, radius, radius)
+        else:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(COL_BORDER), 1.0))
+            p.drawRoundedRect(rect, radius, radius)
+
+        if self._on_field:
+            p.setBrush(QColor(COL_ACCENT))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(QRectF(rect.left() + 3, rect.top() + 26, 3.2, rect.height() - 52), 2, 2)
+
+    # ------------------------- 交互 ------------------------- #
+    def mousePressEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = event.position().toPoint()
+            self.clicked.emit(self.player.id)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        if self._press_pos is None or not (event.buttons() & Qt.MouseButton.LeftButton):
+            return
+        offset = (event.position().toPoint() - self._press_pos).manhattanLength()
+        if offset >= QApplication.startDragDistance():
+            self._start_drag()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        self._press_pos = None
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.double_clicked.emit(self.player.id)
+        super().mouseDoubleClickEvent(event)
+
+    def contextMenuEvent(self, event):  # noqa: N802
+        """右键菜单：编辑 / 删除。"""
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            "QMenu{background:#151f2b;color:#dbe7f3;border:1px solid #2a3849;padding:6px;}"
+            "QMenu::item{padding:7px 26px 7px 18px;border-radius:6px;}"
+            "QMenu::item:selected{background:#22303f;}"
+        )
+        act_edit = menu.addAction("编辑球员")
+        act_del = menu.addAction("删除球员")
+        chosen = menu.exec(event.globalPos())
+        if chosen == act_edit:
+            self.edit_requested.emit(self.player.id)
+        elif chosen == act_del:
+            self.delete_requested.emit(self.player.id)
+
+    def _start_drag(self) -> None:
+        """把球员拖到阵容画布：携带球员 id。"""
+        from PyQt6.QtCore import QMimeData  # 局部导入，避免顶层无用依赖
+
+        mime = QMimeData()
+        mime.setData(MIME_PLAYER_ID, self.player.id.encode("utf-8"))
+        mime.setText(self.player.name)
+
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        pm: QPixmap = self.grab()
+        pm = pm.scaled(int(pm.width() * 0.72), int(pm.height() * 0.72),
+                       Qt.AspectRatioMode.KeepAspectRatio,
+                       Qt.TransformationMode.SmoothTransformation)
+        drag.setPixmap(pm)
+        drag.setHotSpot(QPoint(pm.width() // 2, pm.height() // 2))
+        drag.exec(Qt.DropAction.MoveAction)
+        self._press_pos = None
