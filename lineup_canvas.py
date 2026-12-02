@@ -89,6 +89,9 @@ class LineupCanvas(QWidget):
         self._press_pos: Optional[QPoint] = None
         self._dragging = False
         self._press_header = False
+        #: 战术板视角：'2d' 俯视 / '3d' 立体斜视
+        self.view_mode: str = "2d"
+        self._view_btn_rects: Dict[str, QRectF] = {}
 
         #: 当前 hover 位置的卡片放大进度 0~1（v1.4）
         self._hover_t = 0.0
@@ -218,12 +221,24 @@ class LineupCanvas(QWidget):
         card_w = max(58.0, min(92.0, fw * 0.19))
         card_h = card_w * 1.28
 
-        points = {
-            code: QPointF(field.left() + x * fw, field.top() + y * fh)
-            for code, _label, x, y in spec["slots"]
-        }
+        points: Dict[str, QPointF] = {}
+        scales: Dict[str, float] = {}
+        quad = None
+        if self.view_mode == "3d":
+            # 立体视角：球场成为梯形（远端收窄、近端原宽），卡片按纵深缩放
+            quad = self._persp_quad(field)
+            for code, _label, x, y in spec["slots"]:
+                stand = self._bilinear(quad, x, y)
+                sc = 0.70 + 0.30 * y          # 远处 0.70 倍，近处 1.0 倍
+                scales[code] = sc
+                # 卡片"站"在草皮上：以站立点为卡底中心
+                points[code] = QPointF(stand.x(), stand.y() - card_h * sc / 2.0)
+        else:
+            for code, _label, x, y in spec["slots"]:
+                points[code] = QPointF(field.left() + x * fw, field.top() + y * fh)
+                scales[code] = 1.0
         return {"field": field, "card_w": card_w, "card_h": card_h,
-                "points": points, "area": area}
+                "points": points, "area": area, "quad": quad, "scales": scales}
 
     def _slot_at(self, pos: QPointF) -> Optional[str]:
         """命中测试：用卡片的实际矩形（外扩 3px 抗抖动）。
@@ -235,8 +250,9 @@ class LineupCanvas(QWidget):
         w, h = layout["card_w"], layout["card_h"]
         pad = 3.0
         for code, pt in layout["points"].items():
-            if (abs(pos.x() - pt.x()) <= w / 2 + pad
-                    and abs(pos.y() - pt.y()) <= h / 2 + pad):
+            sc = layout["scales"].get(code, 1.0)
+            if (abs(pos.x() - pt.x()) <= w * sc / 2 + pad
+                    and abs(pos.y() - pt.y()) <= h * sc / 2 + pad):
                 return code
         return None
 
@@ -251,15 +267,23 @@ class LineupCanvas(QWidget):
         self._draw_background(p)
         layout = self._layout()
         self._draw_header(p, layout)
-        self._draw_stage(p, layout["field"])
-        self._draw_pitch(p, layout["field"], layout)
+        if self.view_mode == "3d":
+            self._draw_pitch_3d(p, layout)
+        else:
+            self._draw_stage(p, layout["field"])
+            self._draw_pitch(p, layout["field"], layout)
 
         lineup = self.current_lineup()
-        for code, _label, _x, _y in self._spec()["slots"]:
+        slots = list(self._spec()["slots"])
+        if self.view_mode == "3d":
+            # 立体视角：先画远处的卡，近处的盖在上面
+            slots.sort(key=lambda item: layout["points"][item[0]].y())
+
+        for code, _label, _x, _y in slots:
             if code not in lineup or lineup.get(code) not in self.players:
                 self._draw_empty_slot(p, layout["points"][code], code, layout)
 
-        for code, _label, _x, _y in self._spec()["slots"]:
+        for code, _label, _x, _y in slots:
             pid = lineup.get(code)
             player = self.players.get(pid) if pid else None
             if player is None:
@@ -306,15 +330,218 @@ class LineupCanvas(QWidget):
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                    f"{MODE_NAMES[self.mode]} · 点击可切换阵型")
 
+        # 视角切换：俯视 / 立体
+        pill_w, pill_h, pill_gap = 62.0, 26.0, 6.0
+        right = self.width() - 18.0
+        r3 = QRectF(right - pill_w, 10.0, pill_w, pill_h)
+        r2 = QRectF(r3.left() - pill_gap - pill_w, 10.0, pill_w, pill_h)
+        self._view_btn_rects = {"2d": r2, "3d": r3}
+        pill_font = QFont(T.FONT_FAMILY)
+        pill_font.setPixelSize(T.FONT_SM)
+        for key, rect, label in (("2d", r2, "俯视"), ("3d", r3, "立体")):
+            active = self.view_mode == key
+            if active:
+                p.setBrush(QColor(34, 48, 61))
+                p.setPen(Qt.PenStyle.NoPen)
+            else:
+                p.setBrush(QColor(255, 255, 255, 235))
+                p.setPen(QPen(QColor(T.LINE_200), 1.0))
+            p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+            p.setFont(pill_font)
+            p.setPen(QColor("#ffffff") if active else QColor(COL_SUBTITLE))
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+
         lineup = self.current_lineup()
         filled = sum(1 for pid in lineup.values() if pid in self.players)
         total = len(spec["slots"])
-        if self.width() >= 720:
+        if self.width() >= 820:
             text = f"已上场 {filled}/{total}  ·  拖拽球员卡到位置，或点击位置选择球员"
         else:
             text = f"已上场 {filled}/{total}"
-        p.drawText(QRectF(self.width() - 430, 12, 410, 26),
+        p.setPen(QColor(COL_SUBTITLE))
+        p.setFont(sub_font)
+        p.drawText(QRectF(140, 12, max(120.0, r2.left() - 152), 26),
                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, text)
+
+    # ---------------- 立体视角（透视投影） ---------------- #
+    @staticmethod
+    def _bilinear(quad, u: float, v: float) -> QPointF:
+        """把球场单位坐标 (u, v) 按梯形四角做双线性插值 → 画布坐标。
+
+        u=0/1 是左右边线，v=0/1 是远端/近端底线。四角顺序 (上左, 上右, 下右, 下左)。
+        """
+        tl, tr, br, bl = quad
+        x = (tl.x() * (1 - u) * (1 - v) + tr.x() * u * (1 - v)
+             + br.x() * u * v + bl.x() * (1 - u) * v)
+        y = (tl.y() * (1 - u) * (1 - v) + tr.y() * u * (1 - v)
+             + br.y() * u * v + bl.y() * (1 - u) * v)
+        return QPointF(x, y)
+
+    def _persp_quad(self, field: QRectF):
+        """立体视角的球场四角：远端（上）收窄 17%，近端（下）保持原宽，
+        整体高度压到 94%，给近端留出"看台"余量。"""
+        inset = field.width() * 0.15
+        depth = field.height() * 0.94
+        top = field.top() + (field.height() - depth) * 0.45
+        return [QPointF(field.left() + inset, top),
+                QPointF(field.right() - inset, top),
+                QPointF(field.right(), top + depth),
+                QPointF(field.left(), top + depth)]
+
+    @staticmethod
+    def _poly_path(points) -> QPainterPath:
+        path = QPainterPath()
+        path.moveTo(points[0])
+        for pt in points[1:]:
+            path.lineTo(pt)
+        path.closeSubpath()
+        return path
+
+    def set_view_mode(self, mode: str) -> None:
+        """切换战术板视角：'2d' 俯视 / '3d' 立体斜视。"""
+        if mode not in ("2d", "3d") or mode == self.view_mode:
+            return
+        self.view_mode = mode
+        self._hover_slot = None
+        self._hover_t = 0.0
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.update()
+
+    def _draw_pitch_3d(self, p: QPainter, layout: Dict) -> None:
+        """立体战术板：梯形草皮 + 透视白线 + 场馆底板与厚度。"""
+        quad = layout["quad"]
+        if not quad:
+            return
+        w = layout["card_w"]
+
+        p.save()
+        # ---------- 底板（白色展台）----------
+        pad = 15.0
+        stage = [QPointF(quad[0].x() - pad, quad[0].y() - pad),
+                 QPointF(quad[1].x() + pad, quad[1].y() - pad),
+                 QPointF(quad[2].x() + pad, quad[2].y() + pad),
+                 QPointF(quad[3].x() - pad, quad[3].y() + pad)]
+        # 柔和投影：三层渐层下移
+        for off, alpha in ((14.0, 26), (9.0, 40), (4.0, 58)):
+            p.setBrush(QColor(24, 44, 70, alpha))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawPolygon(QPolygonF([QPointF(pt.x(), pt.y() + off) for pt in stage]))
+        # 展台厚度（下沿拉出 9px 的暗面）
+        p.setBrush(QColor(216, 228, 240))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPolygon(QPolygonF([QPointF(pt.x(), pt.y() + 9.0) for pt in stage]))
+        # 展台面
+        p.setBrush(QColor(COL_STAGE))
+        p.drawPolygon(QPolygonF(stage))
+
+        # ---------- 草皮 ----------
+        path = self._poly_path(quad)
+        grass = QLinearGradient(quad[0], quad[3])
+        grass.setColorAt(0.0, QColor(COL_GRASS_TOP))
+        grass.setColorAt(0.5, QColor(COL_GRASS_MID))
+        grass.setColorAt(1.0, QColor(COL_GRASS_BOTTOM))
+        p.setBrush(grass)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPath(path)
+
+        # 草皮条纹：按 v 分 10 段，每段是一个梯形条带（近处自然更厚）
+        stripes = 10
+        p.setBrush(QColor(255, 255, 255, 40))
+        for i in range(0, stripes, 2):
+            v0, v1 = i / stripes, (i + 1) / stripes
+            band = [self._bilinear(quad, 0.0, v0), self._bilinear(quad, 1.0, v0),
+                    self._bilinear(quad, 1.0, v1), self._bilinear(quad, 0.0, v1)]
+            p.drawPolygon(QPolygonF(band))
+
+        # 远端空气雾 + 近端地面暗影，做出纵深
+        fog = QLinearGradient(quad[0], self._bilinear(quad, 0.5, 0.35))
+        fog.setColorAt(0.0, QColor(255, 255, 255, 74))
+        fog.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.setBrush(fog)
+        p.drawPath(self._poly_path([quad[0], quad[1], self._bilinear(quad, 1.0, 0.35),
+                                    self._bilinear(quad, 0.0, 0.35)]))
+        near = QLinearGradient(self._bilinear(quad, 0.5, 0.80), quad[3])
+        near.setColorAt(0.0, QColor(16, 54, 28, 0))
+        near.setColorAt(1.0, QColor(16, 54, 28, 46))
+        p.setBrush(near)
+        p.drawPath(self._poly_path([self._bilinear(quad, 0.0, 0.80),
+                                    self._bilinear(quad, 1.0, 0.80), quad[2], quad[3]]))
+
+        # ---------- 白线 ----------
+        line_w = max(1.2, w * 0.022)
+        pen = QPen(QColor(255, 255, 255, 240))
+        pen.setWidthF(line_w)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)                                        # 边线
+        p.drawLine(self._bilinear(quad, 0, 0.5), self._bilinear(quad, 1, 0.5))   # 中线
+
+        fw, fh = layout["field"].width(), layout["field"].height()
+        if self.mode == MODE_11:
+            circle_r = (9.15 / 68.0) * fw
+            box_w = (40.32 / 68.0) * fw
+            box_h = (16.5 / 105.0) * fh
+            small_w = (18.32 / 68.0) * fw
+            small_h = (5.5 / 105.0) * fh
+            spot_h = (11.0 / 105.0) * fh
+        else:
+            circle_r = (3.0 / 20.0) * fw
+            box_w, box_h = 0.50 * fw, (6.0 / 40.0) * fh
+            small_w, small_h = box_w * 0.55, box_h * 0.10
+            spot_h = (6.0 / 40.0) * fh
+
+        # 中圈：透视下是一个压扁的椭圆
+        c = self._bilinear(quad, 0.5, 0.5)
+        rx = abs(self._bilinear(quad, 0.5 + circle_r / fw, 0.5).x() - c.x())
+        ry = abs(self._bilinear(quad, 0.5, 0.5 + circle_r / fh).y() - c.y())
+        p.drawEllipse(c, rx, ry)
+        p.setBrush(QColor(255, 255, 255, 240))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(c, line_w * 1.8, line_w * 1.8)
+
+        # 远端球门：门线外一点点立起一个框 + 淡网格，让"立体"有纵深参照
+        goal_w = (7.32 / 68.0) * fw if self.mode == MODE_11 else (3.0 / 20.0) * fw
+        goal_h = max(9.0, w * 0.15)
+        gu0, gu1 = 0.5 - goal_w / fw / 2, 0.5 + goal_w / fw / 2
+        g0 = self._bilinear(quad, gu0, 0.0)
+        g1 = self._bilinear(quad, gu1, 0.0)
+        p.setPen(QPen(QColor(255, 255, 255, 235), line_w * 0.9))
+        p.drawPolygon(QPolygonF([g0, g1,
+                                 QPointF(g1.x(), g1.y() - goal_h),
+                                 QPointF(g0.x(), g0.y() - goal_h)]))
+        p.setPen(QPen(QColor(255, 255, 255, 120), 1.0))
+        for i in range(1, 6):
+            t = i / 6
+            x = g0.x() + (g1.x() - g0.x()) * t
+            p.drawLine(QPointF(x, g0.y()), QPointF(x, g0.y() - goal_h))
+        for i in (1, 2):
+            y = g0.y() - goal_h * i / 3
+            p.drawLine(QPointF(g0.x(), y), QPointF(g1.x(), y))
+
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for near_end in (False, True):
+            if near_end:
+                v_box, v_small, v_spot = 1 - box_h / fh, 1 - small_h / fh, 1 - spot_h / fh
+            else:
+                v_box, v_small, v_spot = box_h / fh, small_h / fh, spot_h / fh
+            u0, u1 = 0.5 - box_w / fw / 2, 0.5 + box_w / fw / 2
+            su0, su1 = 0.5 - small_w / fw / 2, 0.5 + small_w / fw / 2
+            v_edge = 1.0 if near_end else 0.0
+            box = [self._bilinear(quad, u0, v_edge), self._bilinear(quad, u1, v_edge),
+                   self._bilinear(quad, u1, v_box), self._bilinear(quad, u0, v_box)]
+            small = [self._bilinear(quad, su0, v_edge), self._bilinear(quad, su1, v_edge),
+                     self._bilinear(quad, su1, v_small), self._bilinear(quad, su0, v_small)]
+            p.drawPolygon(QPolygonF(box))
+            p.drawPolygon(QPolygonF(small))
+            spot = self._bilinear(quad, 0.5, v_spot)
+            p.setBrush(QColor(255, 255, 255, 240))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(spot, line_w * 1.6, line_w * 1.6)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+
+        p.restore()
 
     # ---------------- 白色展台 ---------------- #
     def _draw_stage(self, p: QPainter, field: QRectF) -> None:
@@ -476,7 +703,7 @@ class LineupCanvas(QWidget):
 
     # ---------------- 空位置 ---------------- #
     def _draw_empty_slot(self, p: QPainter, center: QPointF, code: str, layout: Dict) -> None:
-        radius = layout["card_w"] * 0.46
+        radius = layout["card_w"] * 0.46 * layout["scales"].get(code, 1.0)
         hovered = code == self._hover_slot
 
         p.save()
@@ -511,6 +738,13 @@ class LineupCanvas(QWidget):
         hovered = code == self._hover_slot
         # 关键：只有真正被悬停的那一张卡走反光/放大，其余卡必须静止
         t = self._hover_t if hovered else 0.0
+        # 立体视角：卡片按纵深缩放（近大远小）
+        depth = layout["scales"].get(code, 1.0)
+        if abs(depth - 1.0) > 0.001:
+            p.save()
+            p.translate(center)
+            p.scale(depth, depth)
+            p.translate(-center)
         # 综合评分（六项平均）决定这张场上小卡的颜色；S 级另走专属材质
         rating = player.rating_level()
         rating_c = QColor(LEVEL_COLORS[rating])
@@ -644,12 +878,21 @@ class LineupCanvas(QWidget):
         if t > 0.002:
             p.restore()
 
+        if abs(depth - 1.0) > 0.001:
+            p.restore()
+
     # ------------------------------------------------------------------ #
     # 鼠标交互
     # ------------------------------------------------------------------ #
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
+            # 视角切换按钮（头部右侧两个胶囊）
+            for mode, rect in self._view_btn_rects.items():
+                if rect.contains(pos):
+                    self.set_view_mode(mode)
+                    super().mousePressEvent(event)
+                    return
             # 顶部标题区域：点击 = 弹出阵型选择菜单
             if pos.y() < 46 and pos.x() < 320:
                 self._press_header = True
