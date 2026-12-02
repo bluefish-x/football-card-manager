@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Dict, Optional, Tuple
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
@@ -96,6 +97,79 @@ SPACE_4 = 16
 SPACE_5 = 20
 
 FONT_FAMILY = "Microsoft YaHei UI"
+
+#: 数字 / 号码 / 等级字母专用的"体育感"字体族（Bahnschrift 是 Win10+ 自带的
+#: DIN 风格窄体，比分牌、号码、阵型数字用它比中文黑体更硬朗）
+DISPLAY_FAMILY = "Segoe UI"
+_DISPLAY_INITED = False
+
+_DISPLAY_FONTS = [
+    r"C:\Windows\Fonts\bahnschrift.ttf",
+    os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Windows\Fonts\bahnschrift.ttf"),
+]
+
+#: QFont.Weight -> Bahnschrift 变体前缀
+_WEIGHT_STYLE = [
+    (QFont.Weight.Black, "Bold"),
+    (QFont.Weight.ExtraBold, "Bold"),
+    (QFont.Weight.Bold, "Bold"),
+    (QFont.Weight.DemiBold, "SemiBold"),
+    (QFont.Weight.Medium, "SemiBold"),
+]
+
+
+def init_display_family() -> str:
+    """注册 Bahnschrift 字体文件；失败则回退到 Segoe UI。
+
+    必须在 QApplication 创建之后调用（QFontDatabase 依赖 QGuiApplication）。
+    返回最终可用的字体族名。
+    """
+    global DISPLAY_FAMILY, _DISPLAY_INITED
+    if _DISPLAY_INITED:
+        return DISPLAY_FAMILY
+    _DISPLAY_INITED = True
+
+    from PyQt6.QtGui import QFontDatabase   # 局部导入，避免主题层 import 期依赖 Qt app
+
+    for path in _DISPLAY_FONTS:
+        try:
+            if not os.path.exists(path):
+                continue
+            fid = QFontDatabase.addApplicationFont(path)
+            if fid < 0:
+                continue
+            families = QFontDatabase.applicationFontFamilies(fid)
+            if families:
+                DISPLAY_FAMILY = families[0]
+                break
+        except Exception:
+            continue
+    return DISPLAY_FAMILY
+
+
+def display_font(size: int, weight: QFont.Weight = QFont.Weight.Bold,
+                 condensed: bool = True, spacing: float = 0.0) -> QFont:
+    """数字专用字体：号码、等级字母、阵型数字、比分。
+
+    Bahnschrift 是变量字体，Qt 通过 styleName（如 "Bold SemiCondensed"）选字重与宽度；
+    非 Bahnschrift 环境（回退 Segoe UI）时忽略 condensed，只设字重。
+    """
+    f = QFont(DISPLAY_FAMILY)
+    f.setPixelSize(size)
+    f.setWeight(weight)
+    if DISPLAY_FAMILY == "Bahnschrift":
+        style = ""
+        for w, name in _WEIGHT_STYLE:
+            if weight >= w:
+                style = name
+                break
+        if style and condensed:
+            f.setStyleName(f"{style} SemiCondensed")
+        elif style:
+            f.setStyleName(style)
+    if spacing:
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
+    return f
 
 
 # --------------------------------------------------------------------------- #

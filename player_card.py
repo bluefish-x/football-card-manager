@@ -14,7 +14,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, Optional
 
-from PyQt6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import (
+    QEasingCurve, QPoint, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal,
+)
 from PyQt6.QtGui import (
     QColor, QDrag, QFont, QFontMetricsF, QLinearGradient, QPainter,
     QPainterPath, QPen, QPixmap, QIcon,
@@ -189,6 +191,16 @@ class PlayerCard(QWidget):
             tip += f"\n注解：{player.note}"
         self.setToolTip(tip)
 
+        # ---------- 动效状态（v1.4） ----------
+        self._lift = 0.0     # hover 抬升进度 0~1（驱动上浮、阴影加深、描边变粗）
+        self._intro = 1.0    # 入场进度 0~1（驱动淡入 + 上浮）
+        self._lift_anim = QVariantAnimation(self)
+        self._lift_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._lift_anim.valueChanged.connect(self._on_lift_value)
+        self._intro_anim = QVariantAnimation(self)
+        self._intro_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._intro_anim.valueChanged.connect(self._on_intro_value)
+
     # ------------------------- 外部状态 ------------------------- #
     def sizeHint(self) -> QSize:  # noqa: N802
         """告诉布局系统卡片的固定尺寸。"""
@@ -212,18 +224,26 @@ class PlayerCard(QWidget):
     # ------------------------- 绘制 ------------------------- #
     def enterEvent(self, event):  # noqa: N802
         self._hover = True
-        self.update()
+        self._animate_lift(1.0)
         super().enterEvent(event)
 
     def leaveEvent(self, event):  # noqa: N802
         self._hover = False
-        self.update()
+        self._animate_lift(0.0)
         super().leaveEvent(event)
 
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+        # ---------- 入场淡入 + hover 上浮（整体位移，不动控件几何） ----------
+        lift = self._lift
+        intro = self._intro
+        if intro < 0.995:
+            p.setOpacity(0.18 + 0.82 * intro)
+        if intro < 0.995 or lift > 0.004:
+            p.translate(0.0, (1.0 - intro) * 12.0 - lift * 1.2)
 
         if self._compact:
             self._paint_compact(p)
@@ -237,15 +257,17 @@ class PlayerCard(QWidget):
         rating_c = QColor(LEVEL_COLORS[rating])
 
         # ---------- 卡片投影 + 背景 ----------
-        T.paint_contact_shadow(p, rect, radius, depth=7.0, alpha=76)
+        T.paint_contact_shadow(p, rect, radius, depth=7.0 + lift * 5.0,
+                               alpha=int(76 + lift * 38))
 
         grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
         if self._selected:
             grad.setColorAt(0.0, QColor("#f5fdf8"))
             grad.setColorAt(1.0, QColor(T.mix("#e4f7ec", rating_c.name(), 0.16)))
         elif self._hover:
-            grad.setColorAt(0.0, QColor("#ffffff"))
-            grad.setColorAt(1.0, QColor("#ecf4ff"))
+            grad.setColorAt(0.0, QColor(T.mix(COL_BG_TOP, "#ffffff", lift))
+                                if lift < 0.999 else QColor("#ffffff"))
+            grad.setColorAt(1.0, QColor(T.mix(COL_BG_BOTTOM, "#eaf3ff", 0.45 + 0.55 * lift)))
         else:
             grad.setColorAt(0.0, QColor(COL_BG_TOP))
             grad.setColorAt(1.0, QColor(COL_BG_BOTTOM))
@@ -330,7 +352,7 @@ class PlayerCard(QWidget):
         p.restore()
 
         p.setPen(T.ink_on(rating_c.name()))
-        p.setFont(T.font(18, QFont.Weight.Bold))
+        p.setFont(T.display_font(19, QFont.Weight.Bold))
         p.drawText(QRectF(badge_c.x() - badge_r, badge_c.y() - badge_r, badge_r * 2, badge_r * 2),
                    Qt.AlignmentFlag.AlignCenter, str(self.player.number))
 
@@ -372,8 +394,19 @@ class PlayerCard(QWidget):
             p.setPen(QPen(stroke, 1.1))
             p.drawRoundedRect(ob, 12, 12)
             p.setPen(T.ink_on(oc.lighter(160).name()))
-            p.setFont(T.font(FONT_SM, QFont.Weight.Bold))
-            p.drawText(ob, Qt.AlignmentFlag.AlignCenter, f"{overall}  综合")
+            # 数字用窄体比分字体、中文用黑体 —— 混排时各取所长
+            num_font = T.display_font(15, QFont.Weight.Bold, spacing=0.6)
+            lab_font = T.font(FONT_CAPTION, QFont.Weight.DemiBold)
+            num_w = QFontMetricsF(num_font).horizontalAdvance(overall)
+            lab_w = QFontMetricsF(lab_font).horizontalAdvance("综合")
+            gap = 3.0
+            x0 = ob.center().x() - (num_w + gap + lab_w) / 2.0
+            p.setFont(num_font)
+            p.drawText(QRectF(x0 - 1.0, ob.top(), num_w + 4.0, ob.height()),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, overall)
+            p.setFont(lab_font)
+            p.drawText(QRectF(x0 + num_w + gap, ob.top() + 1.0, lab_w + 4.0, ob.height() - 2.0),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "综合")
 
         # 特殊能力标签（自由文本，留空则不显示）
         if self.player.special:
@@ -413,9 +446,7 @@ class PlayerCard(QWidget):
 
             # 等级字母：明亮底色（金黄/绿）用深字，其余用白字，保证对比度
             dark_text = level in ("B", "C")
-            letter_font = QFont("Microsoft YaHei UI")
-            letter_font.setPixelSize(16)
-            letter_font.setWeight(QFont.Weight.Black)
+            letter_font = T.display_font(16, QFont.Weight.Black, spacing=0.5)
             p.setFont(letter_font)
             if dark_text:
                 p.setPen(QColor(255, 255, 255, 80))
@@ -428,9 +459,7 @@ class PlayerCard(QWidget):
             p.drawText(block.adjusted(0, -9.6, 0, 0), Qt.AlignmentFlag.AlignCenter, level)
 
             # 属性名
-            label_font = QFont("Microsoft YaHei UI")
-            label_font.setPixelSize(9)
-            label_font.setWeight(QFont.Weight.DemiBold)
+            label_font = T.font(FONT_CAPTION, QFont.Weight.DemiBold)
             p.setFont(label_font)
             p.setPen(QColor(32, 48, 63, 205) if dark_text else QColor(255, 255, 255, 235))
             p.drawText(QRectF(block.left(), block.top() + 20, block.width(), 15),
@@ -443,7 +472,7 @@ class PlayerCard(QWidget):
             p.drawRoundedRect(rect, radius, radius)
         elif self._hover:
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(COL_HOVER).darker(115), 1.4))
+            p.setPen(QPen(QColor(COL_HOVER).darker(115), 1.3 + 1.5 * lift))
             p.drawRoundedRect(rect, radius, radius)
         else:
             T.paint_rim(p, rect, radius, outer=COL_BORDER, outer_alpha=215,
@@ -458,6 +487,7 @@ class PlayerCard(QWidget):
     def _paint_compact(self, p: QPainter) -> None:
         """宫格视图使用的竖版缩略卡：头像在上，姓名、位置、能力标签居中，
         6 项属性排成 2 行 3 列的小色块。"""
+        lift = self._lift          # 宫格卡与列表卡共用同一套抬升进度
         rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
         radius = 13.0
         pad = 7.0
@@ -465,7 +495,8 @@ class PlayerCard(QWidget):
         rating_c = QColor(LEVEL_COLORS[player.rating_level()])
 
         # 投影 + 背景
-        T.paint_contact_shadow(p, rect, radius, depth=6.0, alpha=68)
+        T.paint_contact_shadow(p, rect, radius, depth=6.0 + lift * 4.5,
+                               alpha=int(68 + lift * 36))
 
         grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
         if self._selected:
@@ -473,7 +504,7 @@ class PlayerCard(QWidget):
             grad.setColorAt(1.0, QColor(T.mix("#e6f7ee", rating_c.name(), 0.14)))
         elif self._hover:
             grad.setColorAt(0.0, QColor("#ffffff"))
-            grad.setColorAt(1.0, QColor("#ecf4ff"))
+            grad.setColorAt(1.0, QColor(T.mix(COL_BG_BOTTOM, "#eaf3ff", 0.45 + 0.55 * lift)))
         else:
             grad.setColorAt(0.0, QColor(COL_BG_TOP))
             grad.setColorAt(1.0, QColor(COL_BG_BOTTOM))
@@ -510,7 +541,7 @@ class PlayerCard(QWidget):
         p.restore()
 
         # 头像（加玻璃反光）
-        av = QRectF(rect.left() + pad, rect.top() + pad + 3, rect.width() - pad * 2, 88)
+        av = QRectF(rect.left() + pad, rect.top() + pad + 3, rect.width() - pad * 2, 80)
         paint_avatar(p, av, 8.0, self.avatar_path, player.name)
         p.save()
         av_clip = QPainterPath()
@@ -536,7 +567,7 @@ class PlayerCard(QWidget):
                       badge_r, strength=0.46, height_ratio=0.5)
         p.restore()
         p.setPen(T.ink_on(rating_c.name()))
-        p.setFont(T.font(FONT_SM, QFont.Weight.Bold))
+        p.setFont(T.display_font(13, QFont.Weight.Bold, spacing=0.3))
         p.drawText(QRectF(bc.x() - badge_r, bc.y() - badge_r, badge_r * 2, badge_r * 2),
                    Qt.AlignmentFlag.AlignCenter, str(player.number))
 
@@ -545,14 +576,14 @@ class PlayerCard(QWidget):
         p.setFont(name_font)
         p.setPen(QColor(COL_TEXT))
         fm = QFontMetricsF(name_font)
-        p.drawText(QRectF(rect.left() + 6, av.bottom() + 4, rect.width() - 12, 18),
+        p.drawText(QRectF(rect.left() + 6, av.bottom() + 3, rect.width() - 12, 18),
                    Qt.AlignmentFlag.AlignCenter,
                    fm.elidedText(player.name, Qt.TextElideMode.ElideRight, rect.width() - 14))
 
         # 位置 · 综合等级（文字随评级色，加深一档保证可读）
         p.setFont(T.font(FONT_CAPTION))
         p.setPen(QColor(rating_c.darker(118)))
-        p.drawText(QRectF(rect.left() + 6, av.bottom() + 22, rect.width() - 12, 15),
+        p.drawText(QRectF(rect.left() + 6, av.bottom() + 22, rect.width() - 12, 14),
                    Qt.AlignmentFlag.AlignCenter,
                    f"{player.position} · {player.rating_level()} 综合")
 
@@ -560,7 +591,7 @@ class PlayerCard(QWidget):
         if player.special:
             sp_font = T.font(9, QFont.Weight.DemiBold)
             p.setFont(sp_font)
-            sp = QRectF(rect.left() + pad, av.bottom() + 39, rect.width() - pad * 2, 16)
+            sp = QRectF(rect.left() + pad, av.bottom() + 37, rect.width() - pad * 2, 15)
             p.setBrush(QColor(AMBER))
             p.setPen(QPen(QColor(AMBER_LINE), 1.0))
             p.drawRoundedRect(sp, 8, 8)
@@ -573,7 +604,8 @@ class PlayerCard(QWidget):
         # 6 项属性：2 行 3 列（放大字号，减轻拥挤感）
         block_w = (rect.width() - pad * 2 - 6.0) / 3.0
         block_h = 19.0
-        y0 = rect.top() + 157.0
+        # 属性块顶边固定，有无特殊能力时两行色块都在同一高度，整排视觉对齐
+        y0 = rect.top() + 147.0
         for i, key in enumerate(STAT_KEYS):
             row, col = divmod(i, 3)
             level = player.level_of(key)
@@ -589,7 +621,7 @@ class PlayerCard(QWidget):
             T.paint_gloss(p, block, 4, strength=0.28, height_ratio=0.45)
 
             ink = T.INK_BY_LEVEL.get(level, QColor("#ffffff"))
-            p.setFont(T.font(12, QFont.Weight.Black))
+            p.setFont(T.display_font(12, QFont.Weight.Black, spacing=0.4))
             p.setPen(ink)
             p.drawText(block.adjusted(5, 0, 0, 0),
                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, level)
@@ -607,7 +639,7 @@ class PlayerCard(QWidget):
         if self._selected:
             p.setPen(QPen(QColor(COL_ACCENT), 2.0))
         elif self._hover:
-            p.setPen(QPen(QColor(COL_HOVER).darker(115), 1.4))
+            p.setPen(QPen(QColor(COL_HOVER).darker(115), 1.3 + 1.4 * lift))
         else:
             T.paint_rim(p, rect, radius, outer=rating_c.name(), outer_alpha=165,
                         outer_width=1.1, inner_alpha=200, inner_width=1.3)
@@ -616,6 +648,47 @@ class PlayerCard(QWidget):
             p.setBrush(QColor(COL_ACCENT))
             p.setPen(Qt.PenStyle.NoPen)
             p.drawRoundedRect(QRectF(rect.left() + 3, rect.top() + 20, 3.0, rect.height() - 40), 2, 2)
+
+    # ------------------------- 动效 ------------------------- #
+    def _on_lift_value(self, value) -> None:
+        """hover 抬升动画帧回调。"""
+        self._lift = float(value)
+        self.update()
+
+    def _on_intro_value(self, value) -> None:
+        """入场动画帧回调。"""
+        self._intro = float(value)
+        self.update()
+
+    def _animate_lift(self, target: float) -> None:
+        """把抬升进度缓动到 target（1.0 = 悬浮，0.0 = 落回）。"""
+        a = self._lift_anim
+        a.stop()
+        a.setStartValue(float(self._lift))
+        a.setEndValue(float(target))
+        # 抬升稍快、回落稍慢，手感更像实体卡片被吸起来
+        a.setDuration(170 if target >= self._lift else 240)
+        a.start()
+
+    def play_intro(self, delay_ms: int = 0) -> None:
+        """播放一次入场动画（从左面板刷新时按序错峰调用）。"""
+        self._intro = 0.0
+        self.update()
+        if delay_ms <= 0:
+            self._run_intro()
+        else:
+            QTimer.singleShot(int(delay_ms), self._run_intro)
+
+    def _run_intro(self) -> None:
+        try:
+            a = self._intro_anim
+            a.stop()
+            a.setStartValue(0.0)
+            a.setEndValue(1.0)
+            a.setDuration(430)
+            a.start()
+        except RuntimeError:
+            pass    # 控件已被 deleteLater（列表重建），忽略
 
     # ------------------------- 交互 ------------------------- #
     def mousePressEvent(self, event):  # noqa: N802

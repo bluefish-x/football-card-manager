@@ -16,7 +16,9 @@ from __future__ import annotations
 import math
 from typing import Callable, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QMimeData, QPoint, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import (
+    QEasingCurve, QMimeData, QPoint, QPointF, QRectF, Qt, QVariantAnimation, pyqtSignal,
+)
 from PyQt6.QtGui import (
     QColor, QDrag, QFont, QFontMetricsF, QLinearGradient, QPainter,
     QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient,
@@ -88,6 +90,12 @@ class LineupCanvas(QWidget):
         self._dragging = False
         self._press_header = False
 
+        #: 当前 hover 位置的卡片放大进度 0~1（v1.4）
+        self._hover_t = 0.0
+        self._hover_anim = QVariantAnimation(self)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._hover_anim.valueChanged.connect(self._on_hover_value)
+
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
         self.setMinimumSize(560, 520)
@@ -149,6 +157,20 @@ class LineupCanvas(QWidget):
         self.formation_changed.emit(self.mode, name)
         self.lineup_changed.emit(self.mode, dict(self.current_lineup()))
 
+    def _on_hover_value(self, value) -> None:
+        """场上卡 hover 放大动画帧回调。"""
+        self._hover_t = float(value)
+        self.update()
+
+    def _animate_hover(self, target: float) -> None:
+        """把场上卡的放大进度缓动到 target。"""
+        a = self._hover_anim
+        a.stop()
+        a.setStartValue(float(self._hover_t))
+        a.setEndValue(float(target))
+        a.setDuration(160 if target >= self._hover_t else 200)
+        a.start()
+
     def _spec(self) -> Dict:
         """当前模式 + 当前阵型的定义。"""
         return FORMATIONS[self.mode][self.formations[self.mode]]
@@ -191,6 +213,8 @@ class LineupCanvas(QWidget):
         field = QRectF(inner.center().x() - fw / 2.0,
                        inner.center().y() - fh / 2.0, fw, fh)
 
+        # 卡片尺寸按球场宽度推算；阵型坐标本身存在同排错位（如 LW 与 ST 的 y 差），
+        # 用"最近行距"去压卡宽会误伤整张球场，故这里不做纵向压缩，只按宽度推算。
         card_w = max(58.0, min(92.0, fw * 0.19))
         card_h = card_w * 1.28
 
@@ -254,9 +278,8 @@ class LineupCanvas(QWidget):
     def _draw_header(self, p: QPainter, layout: Dict) -> None:
         """顶部标题：阵型名称（可点击切换）+ 模式 + 上场人数。"""
         spec = self._spec()
-        title_font = QFont(T.FONT_FAMILY)
-        title_font.setPixelSize(T.FONT_LG)
-        title_font.setWeight(QFont.Weight.Bold)
+        # 阵型名（4-3-3 / 2-1-1）用窄体比分字体，一眼可读
+        title_font = T.display_font(T.FONT_LG + 1, QFont.Weight.Bold, spacing=0.8)
         p.setFont(title_font)
         p.setPen(QColor(COL_TITLE))
         fm = QFontMetricsF(title_font)
@@ -463,9 +486,7 @@ class LineupCanvas(QWidget):
         p.setPen(pen)
         p.drawEllipse(center, radius, radius)
 
-        code_font = QFont("Microsoft YaHei UI")
-        code_font.setPixelSize(max(9, int(radius * 0.38)))
-        code_font.setWeight(QFont.Weight.Bold)
+        code_font = T.display_font(max(9, int(radius * 0.38)), QFont.Weight.Bold, spacing=0.5)
         p.setFont(code_font)
 
         # 白字 + 淡投影，保证草绿色底上清晰
@@ -487,8 +508,16 @@ class LineupCanvas(QWidget):
         # 综合评分（六项平均）决定这张场上小卡的颜色
         rating_c = QColor(LEVEL_COLORS[player.rating_level()])
 
-        # 柔和投影
-        T.paint_contact_shadow(p, r, radius, depth=6.0, alpha=86)
+        # 柔和投影（不随卡片缩放，留在地面上 —— 卡片放大才有被拎起来的错觉）
+        T.paint_contact_shadow(p, r, radius, depth=6.0 + self._hover_t * 5.0,
+                               alpha=int(86 + self._hover_t * 30))
+
+        if self._hover_t > 0.002:
+            p.save()
+            scale = 1.0 + 0.04 * self._hover_t
+            p.translate(center)
+            p.scale(scale, scale)
+            p.translate(-center)
 
         # 白卡底：底部淡淡染上评级色
         grad = QLinearGradient(r.topLeft(), r.bottomLeft())
@@ -558,9 +587,7 @@ class LineupCanvas(QWidget):
                       badge_r, strength=0.44, height_ratio=0.5)
         p.restore()
         p.setPen(T.ink_on(rating_c.name()))
-        num_font = QFont(T.FONT_FAMILY)
-        num_font.setPixelSize(max(7, int(badge_r * 0.95)))
-        num_font.setWeight(QFont.Weight.Bold)
+        num_font = T.display_font(max(8, int(badge_r * 1.05)), QFont.Weight.Bold, spacing=0.2)
         p.setFont(num_font)
         p.drawText(QRectF(bc.x() - badge_r, bc.y() - badge_r, badge_r * 2, badge_r * 2),
                    Qt.AlignmentFlag.AlignCenter, str(player.number))
@@ -573,6 +600,9 @@ class LineupCanvas(QWidget):
         else:
             T.paint_rim(p, r, radius, outer=rating_c.name(), outer_alpha=175,
                         outer_width=1.1, inner_alpha=195, inner_width=1.2)
+
+        if self._hover_t > 0.002:
+            p.restore()
 
     # ------------------------------------------------------------------ #
     # 鼠标交互
@@ -598,7 +628,7 @@ class LineupCanvas(QWidget):
         hover = self._slot_at(pos)
         if hover != self._hover_slot:
             self._hover_slot = hover
-            self.update()
+            self._animate_hover(1.0 if hover else 0.0)
         in_header = pos.y() < 46 and pos.x() < 320
         self.setCursor(Qt.CursorShape.PointingHandCursor if (hover or in_header)
                        else Qt.CursorShape.ArrowCursor)
@@ -642,8 +672,9 @@ class LineupCanvas(QWidget):
         mime.setData(MIME_SLOT, slot.encode("utf-8"))
         mime.setText(player.name)
 
-        # 先清掉 hover 再抓图，避免影子带有高亮描边
+        # 先清掉 hover 再抓图，避免影子带有高亮描边或被放大过
         self._hover_slot = None
+        self._hover_t = 0.0
         self.update()
 
         # 只把这一张缩略卡单独渲染成拖拽影子（早期版本抓整张画布，
@@ -706,7 +737,7 @@ class LineupCanvas(QWidget):
             hover = self._slot_at(event.position())
             if hover != self._hover_slot:
                 self._hover_slot = hover
-                self.update()
+                self._animate_hover(1.0 if hover else 0.0)
             event.setDropAction(Qt.DropAction.MoveAction)
             event.accept()
         else:

@@ -760,6 +760,8 @@ class MainWindow(QMainWindow):
                 card = PlayerCard(p, self.dm.avatar_abs(p), compact=grid)
                 card.set_on_field(p.id in on_field)
                 card.set_selected(p.id == self.selected_id)
+                # 入场错峰淡入：前 12 张依次浮现，之后立即显示（避免大库时等待过久）
+                card.play_intro(min(idx, 12) * 26)
                 card.clicked.connect(self._select_player)
                 card.double_clicked.connect(self._edit_player)
                 card.edit_requested.connect(self._edit_player)
@@ -949,6 +951,9 @@ class MainWindow(QMainWindow):
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("FC SQUAD")
+
+    # 注册数字专用字体（Bahnschrift）；失败自动回退 Segoe UI
+    T.init_display_family()
     app.setStyleSheet(GLOBAL_QSS)
 
     # 基础字体（QSS 无法覆盖的自绘控件依赖它）
