@@ -67,6 +67,10 @@ class LineupCanvas(QWidget):
         avatar_resolver  —— 回调，把 Player 解析为头像绝对路径（由 DataManager 提供）
     """
 
+    # 3D 相机：俯角越小越"斜"，距离倍数越小透视越猛（两者决定梯形的全部形状）
+    PITCH_DEG = 38.0
+    PITCH_DIST = 1.6
+
     lineup_changed = pyqtSignal(str, dict)   # (mode, lineup)
     mode_info = pyqtSignal(str)              # 阵型名称变化时通知
     formation_changed = pyqtSignal(str, str) # (mode, formation) 切换阵型
@@ -225,14 +229,19 @@ class LineupCanvas(QWidget):
         scales: Dict[str, float] = {}
         quad = None
         if self.view_mode == "3d":
-            # 立体视角：球场成为梯形（远端收窄、近端原宽），卡片按纵深缩放
-            # 透视里卡片必须比 2D 小一档，否则前排会压住后排的姓名
-            card_w = card_w * 0.86
+            # 立体视角：整块可用区域交给透视适配。透视后的球场接近方形，
+            # 若仍按竖版 field 收窄，会浪费横向空间，卡片也会被挤成一团。
+            area3 = area.adjusted(6, 10, -6, -14)
+            quad = self._persp_quad(area3)
+            xs = [q.x() for q in quad]
+            ys = [q.y() for q in quad]
+            field = QRectF(min(xs), min(ys),
+                           max(xs) - min(xs), max(ys) - min(ys))
+            card_w = max(58.0, min(92.0, field.width() * 0.19)) * 0.88
             card_h = card_w * 1.28
-            quad = self._persp_quad(field)
             for code, _label, x, y in spec["slots"]:
                 stand = self._bilinear(quad, x, y)
-                sc = 0.60 + 0.40 * y          # 远处 0.60 倍，近处 1.0 倍（角度越大落差越大）
+                sc = self._depth_scale(y)     # 真实 1/z 缩放，近端 1.0
                 scales[code] = sc
                 # 卡片"站"在草皮上：以站立点为卡底中心
                 points[code] = QPointF(stand.x(), stand.y() - card_h * sc / 2.0)
@@ -380,16 +389,53 @@ class LineupCanvas(QWidget):
              + br.y() * u * v + bl.y() * (1 - u) * v)
         return QPointF(x, y)
 
+    def _persp_project(self, u: float, v: float):
+        """把球场单位坐标 (u, v) 用真实相机模型投影成归一化屏幕坐标。
+
+        世界：球场 68×105，v=0 为远端（y=+52.5），相机位于近端之外上方，
+        俯角 PITCH_DEG 看向球场中心。透视收敛由 1/z 自然给出——梯形的收窄、
+        条纹的疏密、卡片的近大远小都来自同一组参数，所以不会出现
+        "宽度缩了但长度没缩"这种不协调。
+        """
+        th = math.radians(self.PITCH_DEG)
+        # 世界尺寸随模式切换，相机距离按球场长度成比例，梯形形状才一致
+        l_w, l_h = (20.0, 40.0) if self.mode == MODE_5 else (68.0, 105.0)
+        dist = self.PITCH_DIST * l_h
+        x = (u - 0.5) * l_w
+        y = (0.5 - v) * l_h
+        z = y * math.cos(th) + dist
+        return x / z, -(y * math.sin(th)) / z
+
+    def _depth_scale(self, v: float) -> float:
+        """卡片在纵深 v 处的缩放：以近端为 1.0，远端按 1/z 自然收小。"""
+        th = math.radians(self.PITCH_DEG)
+        l_h = 40.0 if self.mode == MODE_5 else 105.0
+        dist = self.PITCH_DIST * l_h
+        z = (0.5 - v) * l_h * math.cos(th) + dist
+        z_near = -0.5 * l_h * math.cos(th) + dist
+        return z_near / z
+
     def _persp_quad(self, field: QRectF):
-        """立体视角的球场四角：远端（上）收窄 17%，近端（下）保持原宽，
-        整体高度压到 94%，给近端留出"看台"余量。"""
-        inset = field.width() * 0.30
-        depth = field.height() * 0.90
-        top = field.top() + (field.height() - depth) * 0.55
-        return [QPointF(field.left() + inset, top),
-                QPointF(field.right() - inset, top),
-                QPointF(field.right(), top + depth),
-                QPointF(field.left(), top + depth)]
+        """投影四个角并按画布等比适配，返回梯形四角（左上、右上、右下、左下）。"""
+        corners = [self._persp_project(0.0, 0.0), self._persp_project(1.0, 0.0),
+                   self._persp_project(1.0, 1.0), self._persp_project(0.0, 1.0)]
+        xs = [c[0] for c in corners]
+        ys = [c[1] for c in corners]
+        span_x = max(xs) - min(xs)
+        span_y = max(ys) - min(ys)
+        scale = min(field.width() * 0.94 / span_x, field.height() * 0.84 / span_y)
+        ox = field.center().x() - (min(xs) + max(xs)) / 2.0 * scale
+        oy = field.center().y() - (min(ys) + max(ys)) / 2.0 * scale - field.height() * 0.02
+        self._proj = {"scale": scale, "ox": ox, "oy": oy}
+        return [QPointF(ox + x * scale, oy + y * scale) for x, y in corners]
+
+    def _p3(self, u: float, v: float) -> QPointF:
+        """球场单位坐标 → 屏幕坐标（精确透视，非线性插值）。"""
+        pr = getattr(self, "_proj", None)
+        if not pr:
+            return QPointF(0.0, 0.0)
+        sx, sy = self._persp_project(u, v)
+        return QPointF(pr["ox"] + sx * pr["scale"], pr["oy"] + sy * pr["scale"])
 
     @staticmethod
     def _poly_path(points) -> QPainterPath:
@@ -429,10 +475,20 @@ class LineupCanvas(QWidget):
             p.setBrush(QColor(24, 44, 70, alpha))
             p.setPen(Qt.PenStyle.NoPen)
             p.drawPolygon(QPolygonF([QPointF(pt.x(), pt.y() + off) for pt in stage]))
-        # 展台厚度（下沿拉出 9px 的暗面）
-        p.setBrush(QColor(216, 228, 240))
+        # 展台厚度：侧面做横向渐变（左暗 → 中间受光 → 右侧回落），才有"块"的体积
+        side = [QPointF(pt.x(), pt.y() + 14.0) for pt in stage]
+        side_grad = QLinearGradient(QPointF(stage[3].x(), 0.0),
+                                    QPointF(stage[2].x(), 0.0))
+        side_grad.setColorAt(0.0, QColor(186, 202, 220))
+        side_grad.setColorAt(0.42, QColor(231, 240, 249))
+        side_grad.setColorAt(1.0, QColor(193, 209, 224))
+        p.setBrush(side_grad)
         p.setPen(Qt.PenStyle.NoPen)
-        p.drawPolygon(QPolygonF([QPointF(pt.x(), pt.y() + 14.0) for pt in stage]))
+        p.drawPolygon(QPolygonF(side))
+        # 底沿压一道暗边，把台子的下缘"切"出来
+        p.setPen(QPen(QColor(150, 168, 188, 210), 3.0))
+        p.drawLine(QPointF(side[3].x(), side[3].y() - 1.0),
+                   QPointF(side[2].x(), side[2].y() - 1.0))
         # 展台面
         p.setBrush(QColor(COL_STAGE))
         p.drawPolygon(QPolygonF(stage))
@@ -452,23 +508,23 @@ class LineupCanvas(QWidget):
         p.setBrush(QColor(255, 255, 255, 40))
         for i in range(0, stripes, 2):
             v0, v1 = i / stripes, (i + 1) / stripes
-            band = [self._bilinear(quad, 0.0, v0), self._bilinear(quad, 1.0, v0),
-                    self._bilinear(quad, 1.0, v1), self._bilinear(quad, 0.0, v1)]
+            band = [self._p3(0.0, v0), self._p3(1.0, v0),
+                    self._p3(1.0, v1), self._p3(0.0, v1)]
             p.drawPolygon(QPolygonF(band))
 
         # 远端空气雾 + 近端地面暗影，做出纵深
-        fog = QLinearGradient(quad[0], self._bilinear(quad, 0.5, 0.35))
-        fog.setColorAt(0.0, QColor(255, 255, 255, 74))
+        fog = QLinearGradient(quad[0], self._p3(0.5, 0.35))
+        fog.setColorAt(0.0, QColor(255, 255, 255, 42))
         fog.setColorAt(1.0, QColor(255, 255, 255, 0))
         p.setBrush(fog)
-        p.drawPath(self._poly_path([quad[0], quad[1], self._bilinear(quad, 1.0, 0.35),
-                                    self._bilinear(quad, 0.0, 0.35)]))
-        near = QLinearGradient(self._bilinear(quad, 0.5, 0.80), quad[3])
+        p.drawPath(self._poly_path([quad[0], quad[1], self._p3(1.0, 0.35),
+                                    self._p3(0.0, 0.35)]))
+        near = QLinearGradient(self._p3(0.5, 0.80), quad[3])
         near.setColorAt(0.0, QColor(16, 54, 28, 0))
         near.setColorAt(1.0, QColor(16, 54, 28, 46))
         p.setBrush(near)
-        p.drawPath(self._poly_path([self._bilinear(quad, 0.0, 0.80),
-                                    self._bilinear(quad, 1.0, 0.80), quad[2], quad[3]]))
+        p.drawPath(self._poly_path([self._p3(0.0, 0.80),
+                                    self._p3(1.0, 0.80), quad[2], quad[3]]))
 
         # ---------- 白线 ----------
         line_w = max(1.2, w * 0.022)
@@ -477,7 +533,7 @@ class LineupCanvas(QWidget):
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(path)                                        # 边线
-        p.drawLine(self._bilinear(quad, 0, 0.5), self._bilinear(quad, 1, 0.5))   # 中线
+        p.drawLine(self._p3(0, 0.5), self._p3(1, 0.5))   # 中线
 
         fw, fh = layout["field"].width(), layout["field"].height()
         if self.mode == MODE_11:
@@ -493,11 +549,16 @@ class LineupCanvas(QWidget):
             small_w, small_h = box_w * 0.55, box_h * 0.10
             spot_h = (6.0 / 40.0) * fh
 
-        # 中圈：透视下是一个压扁的椭圆
-        c = self._bilinear(quad, 0.5, 0.5)
-        rx = abs(self._bilinear(quad, 0.5 + circle_r / fw, 0.5).x() - c.x())
-        ry = abs(self._bilinear(quad, 0.5, 0.5 + circle_r / fh).y() - c.y())
-        p.drawEllipse(c, rx, ry)
+        # 中圈：沿圆周逐点投影成多边形——透视压缩由 1/z 决定，不用椭圆近似
+        if self.mode == MODE_11:
+            ru, rv = 9.15 / 68.0, 9.15 / 105.0
+        else:
+            ru, rv = 3.0 / 20.0, 3.0 / 40.0
+        ring = [self._p3(0.5 + ru * math.cos(2 * math.pi * k / 64),
+                         0.5 + rv * math.sin(2 * math.pi * k / 64)) for k in range(64)]
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPolygon(QPolygonF(ring))
+        c = self._p3(0.5, 0.5)
         p.setBrush(QColor(255, 255, 255, 240))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawEllipse(c, line_w * 1.8, line_w * 1.8)
@@ -506,8 +567,8 @@ class LineupCanvas(QWidget):
         goal_w = (7.32 / 68.0) * fw if self.mode == MODE_11 else (3.0 / 20.0) * fw
         goal_h = max(11.0, w * 0.19)
         gu0, gu1 = 0.5 - goal_w / fw / 2, 0.5 + goal_w / fw / 2
-        g0 = self._bilinear(quad, gu0, 0.0)
-        g1 = self._bilinear(quad, gu1, 0.0)
+        g0 = self._p3(gu0, 0.0)
+        g1 = self._p3(gu1, 0.0)
         p.setPen(QPen(QColor(196, 212, 226, 240), line_w * 0.9))
         p.drawPolygon(QPolygonF([g0, g1,
                                  QPointF(g1.x(), g1.y() - goal_h),
@@ -531,13 +592,13 @@ class LineupCanvas(QWidget):
             u0, u1 = 0.5 - box_w / fw / 2, 0.5 + box_w / fw / 2
             su0, su1 = 0.5 - small_w / fw / 2, 0.5 + small_w / fw / 2
             v_edge = 1.0 if near_end else 0.0
-            box = [self._bilinear(quad, u0, v_edge), self._bilinear(quad, u1, v_edge),
-                   self._bilinear(quad, u1, v_box), self._bilinear(quad, u0, v_box)]
-            small = [self._bilinear(quad, su0, v_edge), self._bilinear(quad, su1, v_edge),
-                     self._bilinear(quad, su1, v_small), self._bilinear(quad, su0, v_small)]
+            box = [self._p3(u0, v_edge), self._p3(u1, v_edge),
+                   self._p3(u1, v_box), self._p3(u0, v_box)]
+            small = [self._p3(su0, v_edge), self._p3(su1, v_edge),
+                     self._p3(su1, v_small), self._p3(su0, v_small)]
             p.drawPolygon(QPolygonF(box))
             p.drawPolygon(QPolygonF(small))
-            spot = self._bilinear(quad, 0.5, v_spot)
+            spot = self._p3(0.5, v_spot)
             p.setBrush(QColor(255, 255, 255, 240))
             p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(spot, line_w * 1.6, line_w * 1.6)
@@ -753,9 +814,21 @@ class LineupCanvas(QWidget):
         rating_c = QColor(LEVEL_COLORS[rating])
         is_s = T.is_s(rating)
 
-        # 柔和投影（不随卡片缩放，留在地面上 —— 卡片放大才有被拎起来的错觉）
-        T.paint_contact_shadow(p, r, radius, depth=6.0 + t * 5.0,
-                               alpha=int(86 + t * 30))
+        if abs(depth - 1.0) > 0.001:
+            # 立体视角：卡片立在斜面上，脚下是一只被斜面压扁的椭圆柔影
+            gy = center.y() + h / 2.0 + 1.5
+            ew, eh = w * 1.10, max(3.8, w * 0.17)
+            shadow = QRadialGradient(QPointF(center.x(), gy), ew / 2.0)
+            shadow.setColorAt(0.0, QColor(10, 36, 22, 138))
+            shadow.setColorAt(0.55, QColor(10, 36, 22, 62))
+            shadow.setColorAt(1.0, QColor(10, 36, 22, 0))
+            p.setBrush(shadow)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QRectF(center.x() - ew / 2, gy - eh / 2, ew, eh))
+        else:
+            # 柔和投影（不随卡片缩放，留在地面上 —— 卡片放大才有被拎起来的错觉）
+            T.paint_contact_shadow(p, r, radius, depth=6.0 + t * 5.0,
+                                   alpha=int(86 + t * 30))
 
         if t > 0.002:
             p.save()
