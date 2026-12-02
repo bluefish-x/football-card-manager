@@ -226,14 +226,18 @@ class LineupCanvas(QWidget):
                 "points": points, "area": area}
 
     def _slot_at(self, pos: QPointF) -> Optional[str]:
+        """命中测试：用卡片的实际矩形（外扩 3px 抗抖动）。
+
+        早期版本用"到卡中心距离 <= 1.15 * card_w"的圆形判定，半径比卡本身大一圈，
+        鼠标明明停在空白处也会命中附近的卡，于是 hover 反光"卡"在一张卡上不走。
+        """
         layout = self._layout()
-        best_code, best_dist = None, 1e9
+        w, h = layout["card_w"], layout["card_h"]
+        pad = 3.0
         for code, pt in layout["points"].items():
-            d = math.hypot(pos.x() - pt.x(), pos.y() - pt.y())
-            if d < best_dist:
-                best_code, best_dist = code, d
-        if best_code is not None and best_dist <= layout["card_w"] * 1.15:
-            return best_code
+            if (abs(pos.x() - pt.x()) <= w / 2 + pad
+                    and abs(pos.y() - pt.y()) <= h / 2 + pad):
+                return code
         return None
 
     # ------------------------------------------------------------------ #
@@ -664,6 +668,8 @@ class LineupCanvas(QWidget):
         hover = self._slot_at(pos)
         if hover != self._hover_slot:
             self._hover_slot = hover
+            # 换卡时把进度清零再升起，否则新卡会直接以满格亮带"跳"出来
+            self._hover_t = 0.0
             self._animate_hover(1.0 if hover else 0.0)
         in_header = pos.y() < 46 and pos.x() < 320
         self.setCursor(Qt.CursorShape.PointingHandCursor if (hover or in_header)
@@ -773,6 +779,7 @@ class LineupCanvas(QWidget):
             hover = self._slot_at(event.position())
             if hover != self._hover_slot:
                 self._hover_slot = hover
+                self._hover_t = 0.0
                 self._animate_hover(1.0 if hover else 0.0)
             event.setDropAction(Qt.DropAction.MoveAction)
             event.accept()
