@@ -71,8 +71,12 @@ def get_avatar_pixmap(path: str) -> Optional[QPixmap]:
 
 
 def paint_avatar(painter: QPainter, rect: QRectF, radius: float,
-                 path: str, fallback_text: str = "") -> None:
-    """在指定矩形内绘制圆角头像；无图时绘制渐变底色 + 人形剪影 + 首字。"""
+                 path: str, fallback_text: str = "", dark: bool = False) -> None:
+    """在指定矩形内绘制圆角头像；无图时绘制渐变底色 + 人形剪影 + 首字。
+
+    dark=True 用于 S 级深红卡：占位改深红底 + 金色剪影，避免浅灰蓝块在深色卡上
+    看起来像一块没加载出来的图。
+    """
     clip = QPainterPath()
     clip.addRoundedRect(rect, radius, radius)
 
@@ -94,14 +98,18 @@ def paint_avatar(painter: QPainter, rect: QRectF, radius: float,
         sy = rect.center().y() - scaled.height() / 2.0
         painter.drawPixmap(QPointF(sx, sy), scaled)
     else:
-        # 无头像：浅色渐变 + 人形剪影
+        # 无头像：浅色渐变 + 人形剪影（S 卡走深红 + 金剪影）
         grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        grad.setColorAt(0.0, QColor("#e8f0f9"))
-        grad.setColorAt(1.0, QColor("#cfdcea"))
+        if dark:
+            grad.setColorAt(0.0, QColor("#5e1a1f"))
+            grad.setColorAt(1.0, QColor("#2b0a0d"))
+        else:
+            grad.setColorAt(0.0, QColor("#e8f0f9"))
+            grad.setColorAt(1.0, QColor("#cfdcea"))
         painter.fillPath(clip, grad)
 
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(118, 148, 180, 105))
+        painter.setBrush(QColor(232, 196, 138, 92) if dark else QColor(118, 148, 180, 105))
         head_r = rect.width() * 0.155
         cx = rect.center().x()
         head_y = rect.top() + rect.height() * 0.34
@@ -112,7 +120,7 @@ def paint_avatar(painter: QPainter, rect: QRectF, radius: float,
         painter.drawRoundedRect(body, body_w * 0.45, body_w * 0.45)
 
         if fallback_text:
-            painter.setPen(QColor(90, 120, 155, 120))
+            painter.setPen(QColor(247, 224, 164, 140) if dark else QColor(90, 120, 155, 120))
             f = QFont("Microsoft YaHei UI")
             f.setPixelSize(max(13, int(min(rect.width(), rect.height()) * 0.34)))
             f.setWeight(QFont.Weight.Black)
@@ -252,23 +260,30 @@ class PlayerCard(QWidget):
         rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
         radius = T.RADIUS_LG
 
-        # 球员综合评分（六项平均）决定这张卡的主色
+        # 球员综合评分（六项平均）决定这张卡的主色；S 级另走专属材质
         rating = self.player.rating_level()
         rating_c = QColor(LEVEL_COLORS[rating])
+        is_s = T.is_s(rating)
+        ink_main = QColor(T.S_INK) if is_s else QColor(COL_TEXT)
+        ink_sub = QColor(T.S_SUB) if is_s else QColor(COL_SUBTEXT)
 
         # ---------- 卡片投影 + 背景 ----------
         T.paint_contact_shadow(p, rect, radius, depth=7.0 + lift * 5.0,
                                alpha=int(76 + lift * 38))
 
-        grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        if self._selected:
+        if is_s:
+            # S 卡无论悬浮/选中都保留深红卡背，只靠边框与反光表达状态
+            grad = T.s_card_gradient(rect)
+        else:
+            grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        if self._selected and not is_s:
             grad.setColorAt(0.0, QColor("#f5fdf8"))
             grad.setColorAt(1.0, QColor(T.mix("#e4f7ec", rating_c.name(), 0.16)))
-        elif self._hover:
+        elif self._hover and not is_s:
             grad.setColorAt(0.0, QColor(T.mix(COL_BG_TOP, "#ffffff", lift))
                                 if lift < 0.999 else QColor("#ffffff"))
             grad.setColorAt(1.0, QColor(T.mix(COL_BG_BOTTOM, "#eaf3ff", 0.45 + 0.55 * lift)))
-        else:
+        elif not is_s:
             grad.setColorAt(0.0, QColor(COL_BG_TOP))
             grad.setColorAt(1.0, QColor(COL_BG_BOTTOM))
 
@@ -276,8 +291,13 @@ class PlayerCard(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(rect, radius, radius)
 
-        # 斜向反光 + 内缘高光：让卡面像一块光滑的塑料面板
-        T.paint_gloss(p, rect, radius, strength=0.20, height_ratio=0.62, direction="diagonal")
+        if is_s:
+            T.paint_diagonal_texture(p, rect, radius, alpha=14, step=8.0, color="#ffffff")
+            T.paint_s_vignette(p, rect, radius, strength=112)
+
+        # 斜向反光 + 内缘高光：让卡面像一块光滑的塑料面板（悬浮时反光加强）
+        T.paint_gloss(p, rect, radius, strength=0.20 + 0.12 * lift,
+                      height_ratio=0.62, direction="diagonal")
         T.paint_inner_glow(p, rect, radius, 128)
 
         # 顶部评级光带（取综合评分色）+ 向下 8px 的同色辉光
@@ -297,9 +317,13 @@ class PlayerCard(QWidget):
         top_grad.setColorAt(1.0, c3)
         p.setBrush(top_grad)
         p.drawRect(QRectF(rect.left(), rect.top(), rect.width(), 4.0))
-        # 光带顶端 1px 纯白高光
-        p.setBrush(QColor(255, 255, 255, 190))
-        p.drawRect(QRectF(rect.left(), rect.top(), rect.width(), 1.0))
+        # 光带顶边高光：S 卡用金色细线，普通卡用纯白
+        if is_s:
+            p.setBrush(QColor(T.S_GOLD_LIGHT))
+            p.drawRect(QRectF(rect.left(), rect.top(), rect.width(), 1.6))
+        else:
+            p.setBrush(QColor(255, 255, 255, 190))
+            p.drawRect(QRectF(rect.left(), rect.top(), rect.width(), 1.0))
 
         glow = QLinearGradient(rect.left(), rect.top(), rect.left(), rect.top() + 14)
         g0 = QColor(rating_c)
@@ -315,7 +339,7 @@ class PlayerCard(QWidget):
         # ---------- 头像 ----------
         pad = 12.0
         avatar_rect = QRectF(rect.left() + pad, rect.top() + pad + 2, 118, 118)
-        paint_avatar(p, avatar_rect, 11.0, self.avatar_path, self.player.name)
+        paint_avatar(p, avatar_rect, 11.0, self.avatar_path, self.player.name, dark=is_s)
 
         # 头像玻璃反光（只压住上部，不遮脸）
         p.save()
@@ -325,20 +349,29 @@ class PlayerCard(QWidget):
         T.paint_gloss(p, avatar_rect, 11.0, strength=0.24, height_ratio=0.40)
         p.restore()
 
-        # 头像描边
+        # 头像描边：S 卡换成金色细框
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(188, 206, 226, 170), 1.0))
+        p.setPen(QPen(QColor(188, 206, 226, 170) if not is_s else QColor(T.S_GOLD), 1.0))
         p.drawRoundedRect(avatar_rect, 11.0, 11.0)
 
         # ---------- 号码徽章（取综合评分色） ----------
         badge_c = QPointF(avatar_rect.right() - 4, avatar_rect.bottom() - 4)
         badge_r = 21.0
-        p.setPen(QPen(QColor(255, 255, 255, 232), 1.6))
-        p.setBrush(rating_c)
+        if is_s:
+            metal = QLinearGradient(QPointF(badge_c.x() - badge_r, badge_c.y() - badge_r),
+                                    QPointF(badge_c.x() + badge_r, badge_c.y() + badge_r))
+            metal.setColorAt(0.0, QColor(T.S_GOLD_LIGHT))
+            metal.setColorAt(0.5, QColor(T.S_GOLD))
+            metal.setColorAt(1.0, QColor(T.S_GOLD_DEEP))
+            p.setPen(QPen(QColor(T.S_GOLD_LIGHT), 1.3))
+            p.setBrush(metal)
+        else:
+            p.setPen(QPen(QColor(255, 255, 255, 232), 1.6))
+            p.setBrush(rating_c)
         p.drawEllipse(badge_c, badge_r, badge_r)
         # 外圈一道极细深色，掐出珐琅徽章的硬边
-        ring = QColor(rating_c).darker(150)
-        ring.setAlpha(120)
+        ring = QColor(T.S_GOLD_DEEP if is_s else rating_c.darker(150))
+        ring.setAlpha(150 if is_s else 120)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(ring, 0.9))
         p.drawEllipse(badge_c, badge_r + 0.7, badge_r + 0.7)
@@ -351,7 +384,7 @@ class PlayerCard(QWidget):
                                badge_r * 2, badge_r * 2), badge_r, strength=0.58, height_ratio=0.52)
         p.restore()
 
-        p.setPen(T.ink_on(rating_c.name()))
+        p.setPen(QColor("#4a1013") if is_s else T.ink_on(rating_c.name()))
         p.setFont(T.display_font(19, QFont.Weight.Bold))
         p.drawText(QRectF(badge_c.x() - badge_r, badge_c.y() - badge_r, badge_r * 2, badge_r * 2),
                    Qt.AlignmentFlag.AlignCenter, str(self.player.number))
@@ -363,7 +396,7 @@ class PlayerCard(QWidget):
         # 姓名
         name_font = T.font(FONT_LG, QFont.Weight.DemiBold)
         p.setFont(name_font)
-        p.setPen(QColor(COL_TEXT))
+        p.setPen(ink_main)
         fm = QFontMetricsF(name_font)
         elided = fm.elidedText(self.player.name, Qt.TextElideMode.ElideRight, info_w)
         p.drawText(QRectF(info_x, rect.top() + 16, info_w, 28),
@@ -375,10 +408,16 @@ class PlayerCard(QWidget):
         fm2 = QFontMetricsF(pos_font)
         pill_w = min(info_w, fm2.horizontalAdvance(self.player.position) + 26)
         pill = QRectF(info_x, rect.top() + 50, pill_w, 24)
-        p.setBrush(QColor(BG_50))
-        p.setPen(QPen(QColor(LINE_100), 1.0))
+        if is_s:
+            chip = QColor(255, 255, 255)
+            chip.setAlpha(26)
+            p.setBrush(chip)
+            p.setPen(QPen(T.color(T.S_GOLD, 0.59), 1.0))
+        else:
+            p.setBrush(QColor(BG_50))
+            p.setPen(QPen(QColor(LINE_100), 1.0))
         p.drawRoundedRect(pill, 12, 12)
-        p.setPen(QColor(COL_SUBTEXT))
+        p.setPen(QColor(T.S_INK) if is_s else ink_sub)
         p.drawText(pill, Qt.AlignmentFlag.AlignCenter, self.player.position)
 
         # 综合评分徽章（颜色 = 六项平均折算出的等级色）
@@ -386,14 +425,22 @@ class PlayerCard(QWidget):
         oc = QColor(LEVEL_COLORS[overall])
         ob = QRectF(pill.right() + 8, pill.top(), 54, 24)
         if ob.right() <= rect.right() - pad:
-            fill = QColor(oc)
-            fill.setAlpha(64)
-            stroke = QColor(oc)
-            stroke.setAlpha(205)
+            if is_s:
+                fill = QColor(T.S_GOLD)
+                fill.setAlpha(38)
+                stroke = QColor(T.S_GOLD)
+                stroke.setAlpha(215)
+                rating_ink = QColor(T.S_GOLD_LIGHT)
+            else:
+                fill = QColor(oc)
+                fill.setAlpha(64)
+                stroke = QColor(oc)
+                stroke.setAlpha(205)
+                rating_ink = T.ink_on(oc.lighter(160).name())
             p.setBrush(fill)
             p.setPen(QPen(stroke, 1.1))
             p.drawRoundedRect(ob, 12, 12)
-            p.setPen(T.ink_on(oc.lighter(160).name()))
+            p.setPen(rating_ink)
             # 数字用窄体比分字体、中文用黑体 —— 混排时各取所长
             num_font = T.display_font(15, QFont.Weight.Bold, spacing=0.6)
             lab_font = T.font(FONT_CAPTION, QFont.Weight.DemiBold)
@@ -416,10 +463,16 @@ class PlayerCard(QWidget):
             spec_text = fms.elidedText(self.player.special,
                                        Qt.TextElideMode.ElideRight, info_w - 16)
             sp = QRectF(info_x, rect.top() + 84, info_w, 22)
-            p.setBrush(QColor(AMBER))
-            p.setPen(QPen(QColor(AMBER_LINE), 1.0))
+            if is_s:
+                sp_fill = QColor(T.S_GOLD)
+                sp_fill.setAlpha(30)
+                p.setBrush(sp_fill)
+                p.setPen(QPen(T.color(T.S_GOLD, 0.70), 1.0))
+            else:
+                p.setBrush(QColor(AMBER))
+                p.setPen(QPen(QColor(AMBER_LINE), 1.0))
             p.drawRoundedRect(sp, 11, 11)
-            p.setPen(QColor(AMBER_INK))
+            p.setPen(QColor(T.S_GOLD_LIGHT if is_s else AMBER_INK))
             p.drawText(sp.adjusted(8, 0, -6, 0),
                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, spec_text)
 
@@ -441,7 +494,10 @@ class PlayerCard(QWidget):
             block_grad.setColorAt(0.0, color.lighter(112))
             block_grad.setColorAt(1.0, color)
             p.setBrush(block_grad)
-            p.setPen(Qt.PenStyle.NoPen)
+            if is_s:
+                p.setPen(QPen(T.color(T.S_GOLD, 0.47), 0.9))
+            else:
+                p.setPen(Qt.PenStyle.NoPen)
             p.drawRoundedRect(block, 7, 7)
 
             # 等级字母：明亮底色（金黄/绿）用深字，其余用白字，保证对比度
@@ -472,8 +528,12 @@ class PlayerCard(QWidget):
             p.drawRoundedRect(rect, radius, radius)
         elif self._hover:
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(COL_HOVER).darker(115), 1.3 + 1.5 * lift))
+            p.setPen(QPen(QColor(T.S_GOLD if is_s else COL_HOVER).darker(110 if is_s else 115),
+                          1.3 + 1.5 * lift))
             p.drawRoundedRect(rect, radius, radius)
+        elif is_s:
+            T.paint_metal_frame(p, rect, radius, width=2.0)
+            T.paint_gold_corners(p, rect, radius, length=10.0, width=1.3, inset=6.5)
         else:
             T.paint_rim(p, rect, radius, outer=COL_BORDER, outer_alpha=215,
                         inner_alpha=205, inner_width=1.4)
@@ -492,27 +552,38 @@ class PlayerCard(QWidget):
         radius = 13.0
         pad = 7.0
         player = self.player
-        rating_c = QColor(LEVEL_COLORS[player.rating_level()])
+        rating = player.rating_level()
+        rating_c = QColor(LEVEL_COLORS[rating])
+        is_s = T.is_s(rating)
 
         # 投影 + 背景
         T.paint_contact_shadow(p, rect, radius, depth=6.0 + lift * 4.5,
                                alpha=int(68 + lift * 36))
 
-        grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        if self._selected:
+        if is_s:
+            grad = T.s_card_gradient(rect)
+        else:
+            grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        if self._selected and not is_s:
             grad.setColorAt(0.0, QColor("#f6fdf9"))
             grad.setColorAt(1.0, QColor(T.mix("#e6f7ee", rating_c.name(), 0.14)))
-        elif self._hover:
+        elif self._hover and not is_s:
             grad.setColorAt(0.0, QColor("#ffffff"))
             grad.setColorAt(1.0, QColor(T.mix(COL_BG_BOTTOM, "#eaf3ff", 0.45 + 0.55 * lift)))
-        else:
+        elif not is_s:
             grad.setColorAt(0.0, QColor(COL_BG_TOP))
             grad.setColorAt(1.0, QColor(COL_BG_BOTTOM))
         p.setBrush(grad)
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(rect, radius, radius)
-        # 斜向反光 + 内缘高光
-        T.paint_gloss(p, rect, radius, strength=0.18, height_ratio=0.46, direction="diagonal")
+
+        if is_s:
+            T.paint_diagonal_texture(p, rect, radius, alpha=13, step=7.0, color="#ffffff")
+            T.paint_s_vignette(p, rect, radius, strength=104)
+
+        # 斜向反光 + 内缘高光（悬浮时反光加强）
+        T.paint_gloss(p, rect, radius, strength=0.18 + 0.12 * lift,
+                      height_ratio=0.46, direction="diagonal")
         T.paint_inner_glow(p, rect, radius, 118)
 
         # 顶部评级光带 + 同色辉光
@@ -542,7 +613,7 @@ class PlayerCard(QWidget):
 
         # 头像（加玻璃反光）
         av = QRectF(rect.left() + pad, rect.top() + pad + 3, rect.width() - pad * 2, 80)
-        paint_avatar(p, av, 8.0, self.avatar_path, player.name)
+        paint_avatar(p, av, 8.0, self.avatar_path, player.name, dark=is_s)
         p.save()
         av_clip = QPainterPath()
         av_clip.addRoundedRect(av, 8.0, 8.0)
@@ -556,8 +627,17 @@ class PlayerCard(QWidget):
         # 号码徽章（头像左下角，评级色 + 高光）
         badge_r = 14.0
         bc = QPointF(av.left() + badge_r + 3, av.bottom() - badge_r - 3)
-        p.setBrush(rating_c)
-        p.setPen(QPen(QColor(255, 255, 255, 220), 1.3))
+        if is_s:
+            metal = QLinearGradient(QPointF(bc.x() - badge_r, bc.y() - badge_r),
+                                    QPointF(bc.x() + badge_r, bc.y() + badge_r))
+            metal.setColorAt(0.0, QColor(T.S_GOLD_LIGHT))
+            metal.setColorAt(0.52, QColor(T.S_GOLD))
+            metal.setColorAt(1.0, QColor(T.S_GOLD_DEEP))
+            p.setBrush(metal)
+            p.setPen(QPen(QColor(T.S_GOLD_LIGHT), 1.1))
+        else:
+            p.setBrush(rating_c)
+            p.setPen(QPen(QColor(255, 255, 255, 220), 1.3))
         p.drawEllipse(bc, badge_r, badge_r)
         p.save()
         bc_path = QPainterPath()
@@ -566,7 +646,7 @@ class PlayerCard(QWidget):
         T.paint_gloss(p, QRectF(bc.x() - badge_r, bc.y() - badge_r, badge_r * 2, badge_r * 2),
                       badge_r, strength=0.46, height_ratio=0.5)
         p.restore()
-        p.setPen(T.ink_on(rating_c.name()))
+        p.setPen(QColor("#4a1013") if is_s else T.ink_on(rating_c.name()))
         p.setFont(T.display_font(13, QFont.Weight.Bold, spacing=0.3))
         p.drawText(QRectF(bc.x() - badge_r, bc.y() - badge_r, badge_r * 2, badge_r * 2),
                    Qt.AlignmentFlag.AlignCenter, str(player.number))
@@ -574,7 +654,7 @@ class PlayerCard(QWidget):
         # 姓名
         name_font = T.font(13, QFont.Weight.DemiBold)
         p.setFont(name_font)
-        p.setPen(QColor(COL_TEXT))
+        p.setPen(QColor(T.S_INK if is_s else COL_TEXT))
         fm = QFontMetricsF(name_font)
         p.drawText(QRectF(rect.left() + 6, av.bottom() + 3, rect.width() - 12, 18),
                    Qt.AlignmentFlag.AlignCenter,
@@ -582,7 +662,7 @@ class PlayerCard(QWidget):
 
         # 位置 · 综合等级（文字随评级色，加深一档保证可读）
         p.setFont(T.font(FONT_CAPTION))
-        p.setPen(QColor(rating_c.darker(118)))
+        p.setPen(QColor(T.S_SUB if is_s else rating_c.darker(118)))
         p.drawText(QRectF(rect.left() + 6, av.bottom() + 22, rect.width() - 12, 14),
                    Qt.AlignmentFlag.AlignCenter,
                    f"{player.position} · {player.rating_level()} 综合")
@@ -592,10 +672,16 @@ class PlayerCard(QWidget):
             sp_font = T.font(9, QFont.Weight.DemiBold)
             p.setFont(sp_font)
             sp = QRectF(rect.left() + pad, av.bottom() + 37, rect.width() - pad * 2, 15)
-            p.setBrush(QColor(AMBER))
-            p.setPen(QPen(QColor(AMBER_LINE), 1.0))
+            if is_s:
+                sp_fill = QColor(T.S_GOLD)
+                sp_fill.setAlpha(30)
+                p.setBrush(sp_fill)
+                p.setPen(QPen(T.color(T.S_GOLD, 0.70), 1.0))
+            else:
+                p.setBrush(QColor(AMBER))
+                p.setPen(QPen(QColor(AMBER_LINE), 1.0))
             p.drawRoundedRect(sp, 8, 8)
-            p.setPen(QColor(AMBER_INK))
+            p.setPen(QColor(T.S_GOLD_LIGHT if is_s else AMBER_INK))
             p.drawText(sp.adjusted(6, 0, -4, 0),
                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                        QFontMetricsF(sp_font).elidedText(
@@ -616,7 +702,10 @@ class PlayerCard(QWidget):
             bg.setColorAt(0.0, level_c.lighter(120))
             bg.setColorAt(1.0, level_c.darker(104))
             p.setBrush(bg)
-            p.setPen(Qt.PenStyle.NoPen)
+            if is_s:
+                p.setPen(QPen(T.color(T.S_GOLD, 0.55), 0.9))
+            else:
+                p.setPen(Qt.PenStyle.NoPen)
             p.drawRoundedRect(block, 4, 4)
             T.paint_gloss(p, block, 4, strength=0.28, height_ratio=0.45)
 
@@ -639,7 +728,11 @@ class PlayerCard(QWidget):
         if self._selected:
             p.setPen(QPen(QColor(COL_ACCENT), 2.0))
         elif self._hover:
-            p.setPen(QPen(QColor(COL_HOVER).darker(115), 1.3 + 1.4 * lift))
+            p.setPen(QPen(QColor(T.S_GOLD if is_s else COL_HOVER).darker(110 if is_s else 115),
+                          1.3 + 1.4 * lift))
+        elif is_s:
+            T.paint_metal_frame(p, rect, radius, width=1.7, glow=False)
+            T.paint_gold_corners(p, rect, radius, length=9.0, width=1.2, inset=4.0)
         else:
             T.paint_rim(p, rect, radius, outer=rating_c.name(), outer_alpha=165,
                         outer_width=1.1, inner_alpha=200, inner_width=1.3)

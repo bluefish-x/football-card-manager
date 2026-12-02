@@ -505,8 +505,10 @@ class LineupCanvas(QWidget):
         r = QRectF(center.x() - w / 2, center.y() - h / 2, w, h)
         radius = w * 0.13
         hovered = code == self._hover_slot
-        # 综合评分（六项平均）决定这张场上小卡的颜色
-        rating_c = QColor(LEVEL_COLORS[player.rating_level()])
+        # 综合评分（六项平均）决定这张场上小卡的颜色；S 级另走专属材质
+        rating = player.rating_level()
+        rating_c = QColor(LEVEL_COLORS[rating])
+        is_s = T.is_s(rating)
 
         # 柔和投影（不随卡片缩放，留在地面上 —— 卡片放大才有被拎起来的错觉）
         T.paint_contact_shadow(p, r, radius, depth=6.0 + self._hover_t * 5.0,
@@ -519,15 +521,24 @@ class LineupCanvas(QWidget):
             p.scale(scale, scale)
             p.translate(-center)
 
-        # 白卡底：底部淡淡染上评级色
-        grad = QLinearGradient(r.topLeft(), r.bottomLeft())
-        grad.setColorAt(0.0, QColor(COL_CARD_BG_TOP))
-        grad.setColorAt(1.0, QColor(T.mix(COL_CARD_BG_BOTTOM, rating_c.name(), 0.18)))
+        # 卡底：常规卡白底染评级色；S 卡走深红专属卡背（顶部受光、底部沉黑）
+        if is_s:
+            grad = T.s_card_gradient(r)
+        else:
+            grad = QLinearGradient(r.topLeft(), r.bottomLeft())
+            grad.setColorAt(0.0, QColor(COL_CARD_BG_TOP))
+            grad.setColorAt(1.0, QColor(T.mix(COL_CARD_BG_BOTTOM, rating_c.name(), 0.18)))
         p.setBrush(grad)
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(r, radius, radius)
-        # 斜向反光
-        T.paint_gloss(p, r, radius, strength=0.20, height_ratio=0.40, direction="diagonal")
+
+        if is_s:
+            T.paint_diagonal_texture(p, r, radius, alpha=12, step=6.0, color="#ffffff")
+            T.paint_s_vignette(p, r, radius, strength=96)
+
+        # 斜向反光：基础 0.20，hover 时提到 0.46，并叠加一道从左扫到右的镜面亮带
+        T.paint_gloss(p, r, radius, strength=0.20 + 0.12 * self._hover_t,
+                      height_ratio=0.40, direction="diagonal")
 
         # 顶部评级色缎带 + 同色向下辉光
         ribbon = max(2.6, h * 0.034)
@@ -535,10 +546,11 @@ class LineupCanvas(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(r, radius, radius)
         p.setClipPath(clip)
-        p.setBrush(rating_c)
+        ribbon_c = QColor(T.S_GOLD) if is_s else rating_c
+        p.setBrush(ribbon_c)
         p.drawRect(QRectF(r.left(), r.top(), w, ribbon))
         rb = QLinearGradient(r.left(), r.top(), r.left(), r.top() + ribbon * 3.4)
-        rb0 = QColor(rating_c)
+        rb0 = QColor(ribbon_c)
         rb0.setAlphaF(0.26)
         rb1 = QColor(rating_c)
         rb1.setAlphaF(0.0)
@@ -550,7 +562,7 @@ class LineupCanvas(QWidget):
 
         # 头像（上部，让出顶部缎带）
         av = QRectF(r.left() + 2.5, r.top() + 2.5 + ribbon, w - 5.0, h * 0.585)
-        paint_avatar(p, av, radius * 0.72, self.avatar_resolver(player), player.name)
+        paint_avatar(p, av, radius * 0.72, self.avatar_resolver(player), player.name, dark=is_s)
         # 头像玻璃反光
         p.save()
         av_clip = QPainterPath()
@@ -559,12 +571,17 @@ class LineupCanvas(QWidget):
         T.paint_gloss(p, av, radius * 0.72, strength=0.22, height_ratio=0.36)
         p.restore()
 
+        if is_s:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(T.S_GOLD), 1.1))
+            p.drawRoundedRect(av, radius * 0.72, radius * 0.72)
+
         # 姓名
         name_font = QFont(T.FONT_FAMILY)
         name_font.setPixelSize(max(8, min(12, int(h * 0.128))))
         name_font.setWeight(QFont.Weight.DemiBold)
         p.setFont(name_font)
-        p.setPen(QColor(COL_CARD_TEXT))
+        p.setPen(QColor(T.S_INK if is_s else COL_CARD_TEXT))
         fm = QFontMetricsF(name_font)
         elided = fm.elidedText(player.name, Qt.TextElideMode.ElideRight, w - 8)
         p.save()
@@ -576,8 +593,17 @@ class LineupCanvas(QWidget):
         # 号码徽章（左上角，评级色 + 高光）
         badge_r = max(8.0, w * 0.155)
         bc = QPointF(r.left() + badge_r + 1.5, r.top() + badge_r + 1.5)
-        p.setBrush(rating_c)
-        p.setPen(QPen(QColor(255, 255, 255, 215), 1.1))
+        if is_s:
+            metal = QLinearGradient(QPointF(bc.x() - badge_r, bc.y() - badge_r),
+                                    QPointF(bc.x() + badge_r, bc.y() + badge_r))
+            metal.setColorAt(0.0, QColor(T.S_GOLD_LIGHT))
+            metal.setColorAt(0.52, QColor(T.S_GOLD))
+            metal.setColorAt(1.0, QColor(T.S_GOLD_DEEP))
+            p.setBrush(metal)
+            p.setPen(QPen(QColor(T.S_GOLD_LIGHT), 1.0))
+        else:
+            p.setBrush(rating_c)
+            p.setPen(QPen(QColor(255, 255, 255, 215), 1.1))
         p.drawEllipse(bc, badge_r, badge_r)
         p.save()
         bclip = QPainterPath()
@@ -586,7 +612,7 @@ class LineupCanvas(QWidget):
         T.paint_gloss(p, QRectF(bc.x() - badge_r, bc.y() - badge_r, badge_r * 2, badge_r * 2),
                       badge_r, strength=0.44, height_ratio=0.5)
         p.restore()
-        p.setPen(T.ink_on(rating_c.name()))
+        p.setPen(QColor("#4a1013") if is_s else T.ink_on(rating_c.name()))
         num_font = T.display_font(max(8, int(badge_r * 1.05)), QFont.Weight.Bold, spacing=0.2)
         p.setFont(num_font)
         p.drawText(QRectF(bc.x() - badge_r, bc.y() - badge_r, badge_r * 2, badge_r * 2),
@@ -597,9 +623,17 @@ class LineupCanvas(QWidget):
         if hovered:
             p.setPen(QPen(QColor(COL_HOVER), 2.0))
             p.drawRoundedRect(r, radius, radius)
+        elif is_s:
+            T.paint_metal_frame(p, r, radius, width=1.5)
+            T.paint_gold_corners(p, r, radius, length=6.0, width=1.0, inset=3.0, alpha=0.72)
         else:
             T.paint_rim(p, r, radius, outer=rating_c.name(), outer_alpha=175,
                         outer_width=1.1, inner_alpha=195, inner_width=1.2)
+
+        # hover 扫光放在最上层：只铺在卡底会被头像/名字挡住，几乎看不见
+        # 白卡反光要淡（否则像蒙了层白纱），深红 S 卡可以给足
+        T.paint_shine_sweep(p, r, radius, self._hover_t,
+                            alpha=0.34 if not is_s else 0.58, width_ratio=0.20)
 
         if self._hover_t > 0.002:
             p.restore()

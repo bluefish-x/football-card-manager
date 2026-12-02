@@ -15,7 +15,9 @@ import os
 from typing import Dict, Optional, Tuple
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PyQt6.QtGui import (
+    QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient,
+)
 
 from data_manager import LEVEL_COLORS, LEVELS
 
@@ -352,3 +354,147 @@ def paint_rim(painter: QPainter, rect: QRectF, radius: float,
 
 #: 等级文字色缓存（等级 -> 该用的字色），避免每帧重复计算亮度
 INK_BY_LEVEL: Dict[str, QColor] = {lv: ink_on(LEVEL[lv]) for lv in LEVELS}
+
+# --------------------------------------------------------------------------- #
+# S 级卡专属材质（深红卡背 + 金色金属框 + 碳纤维斜纹 + 聚光暗角）
+# --------------------------------------------------------------------------- #
+S_BG_TOP = "#6a161c"       # 卡背顶部：略亮的深红
+S_BG_MID = "#460f14"       # 中段：压暗
+S_BG_BOTTOM = "#23070a"    # 底部：近黑红
+S_GOLD_LIGHT = "#f7e0a4"
+S_GOLD = "#c69642"
+S_GOLD_DEEP = "#7d5a1d"
+S_INK = "#fff7ec"          # 主文字（暖白，不是纯白，避免在深红上刺眼）
+S_SUB = "#e8c7a0"          # 次级文字（淡金）
+
+
+def is_s(level: str) -> bool:
+    """判断某个等级是否为最高的 S 级（S 卡走专属材质）。"""
+    return level == "S"
+
+
+def s_card_gradient(rect: QRectF) -> QLinearGradient:
+    """S 卡卡背：自上而下的深红渐变（顶部受光、底部沉入黑暗）。"""
+    g = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+    g.setColorAt(0.0, QColor(S_BG_TOP))
+    g.setColorAt(0.46, QColor(S_BG_MID))
+    g.setColorAt(1.0, QColor(S_BG_BOTTOM))
+    return g
+
+
+def paint_metal_frame(painter: QPainter, rect: QRectF, radius: float,
+                      width: float = 1.8, glow: bool = True) -> None:
+    """S 卡的金色拉丝金属描边。
+
+    用渐变笔（QPen.setBrush）沿圆角矩形走一圈：亮金 → 暗金 → 亮金，
+    模拟金属环在单一光源下的明暗交替；外层再补一圈极淡金晕，像反射光溢出。
+    """
+    painter.save()
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    if glow:
+        g0 = QColor(S_GOLD)
+        g0.setAlpha(64)
+        painter.setPen(QPen(g0, width + 3.4))
+        painter.drawRoundedRect(rect.adjusted(-0.5, -0.5, 0.5, 0.5),
+                                max(1.0, radius + 0.5), max(1.0, radius + 0.5))
+
+    grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
+    grad.setColorAt(0.0, QColor(S_GOLD_LIGHT))
+    grad.setColorAt(0.26, QColor(S_GOLD))
+    grad.setColorAt(0.52, QColor(S_GOLD_DEEP))
+    grad.setColorAt(0.78, QColor(S_GOLD))
+    grad.setColorAt(1.0, QColor(S_GOLD_LIGHT))
+
+    pen = QPen()
+    pen.setBrush(QBrush(grad))
+    pen.setWidthF(width)
+    painter.setPen(pen)
+    painter.drawRoundedRect(rect.adjusted(0.7, 0.7, -0.7, -0.7),
+                            max(1.0, radius - 0.7), max(1.0, radius - 0.7))
+    painter.restore()
+
+
+def paint_diagonal_texture(painter: QPainter, rect: QRectF, radius: float,
+                           alpha: int = 16, step: float = 7.0,
+                           color: str = "#000000") -> None:
+    """45° 细斜纹：给深红卡背加一层"碳纤维/皮革"的微观层次。
+
+    必须保持极低对比（alpha ≤ 20），否则会脏、会抢文字。
+    """
+    painter.save()
+    path = QPainterPath()
+    path.addRoundedRect(rect, radius, radius)
+    painter.setClipPath(path)
+    c = QColor(color)
+    c.setAlpha(max(0, min(255, alpha)))
+    painter.setPen(QPen(c, 1.0))
+    x = rect.left() - rect.height()
+    while x < rect.right():
+        painter.drawLine(QPointF(x, rect.bottom()), QPointF(x + rect.height(), rect.top()))
+        x += max(2.0, step)
+    painter.restore()
+
+
+def paint_s_vignette(painter: QPainter, rect: QRectF, radius: float,
+                     strength: int = 96) -> None:
+    """S 卡四周暗角：中心留亮、四角压黑，像黑卡被一束聚光灯照着。"""
+    painter.save()
+    path = QPainterPath()
+    path.addRoundedRect(rect, radius, radius)
+    painter.setClipPath(path)
+    grad = QRadialGradient(rect.center(), max(rect.width(), rect.height()) * 0.78)
+    grad.setColorAt(0.0, QColor(255, 255, 255, 0))
+    grad.setColorAt(0.62, QColor(10, 4, 5, 0))
+    grad.setColorAt(1.0, QColor(10, 4, 5, strength))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(grad)
+    painter.drawRect(rect)
+    painter.restore()
+
+
+def paint_gold_corners(painter: QPainter, rect: QRectF, radius: float,
+                       length: float = 11.0, width: float = 1.3,
+                       inset: float = 4.0, alpha: float = 0.85) -> None:
+    """S 卡四角的金色 L 形角标：像高端球衣上的金属饰角，一下把人拉出"卡框"。"""
+    painter.save()
+    c = QColor(S_GOLD)
+    c.setAlphaF(max(0.0, min(1.0, alpha)))
+    painter.setPen(QPen(c, width))
+    for cx, cy, sx, sy in ((rect.left(), rect.top(), 1, 1),
+                           (rect.right(), rect.top(), -1, 1),
+                           (rect.left(), rect.bottom(), 1, -1),
+                           (rect.right(), rect.bottom(), -1, -1)):
+        x = cx + sx * inset
+        y = cy + sy * inset
+        painter.drawLine(QPointF(x, y), QPointF(x + sx * length, y))
+        painter.drawLine(QPointF(x, y), QPointF(x, y + sy * length))
+    painter.restore()
+
+
+def paint_shine_sweep(painter: QPainter, rect: QRectF, radius: float,
+                      progress: float, alpha: float = 0.42,
+                      width_ratio: float = 0.36) -> None:
+    """hover 扫光：一条斜向镜面亮带随 progress（0→1）从左扫到右。
+
+    只有"移动的亮带"才读得出反光；静止的白块只会像贴了张纸。
+    """
+    if progress <= 0.01 or alpha <= 0.001:
+        return
+    painter.save()
+    path = QPainterPath()
+    path.addRoundedRect(rect, radius, radius)
+    painter.setClipPath(path)
+
+    band = max(6.0, rect.width() * width_ratio)
+    span = rect.width() * 0.72 + band
+    left = rect.left() - band + progress * span
+
+    grad = QLinearGradient(QPointF(left, 0.0), QPointF(left + band, 0.0))
+    grad.setColorAt(0.0, QColor(255, 255, 255, 0))
+    grad.setColorAt(0.5, QColor(255, 255, 255, int(255 * max(0.0, min(1.0, alpha)))))
+    grad.setColorAt(1.0, QColor(255, 255, 255, 0))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QBrush(grad))
+    painter.drawRect(rect)
+    painter.restore()
