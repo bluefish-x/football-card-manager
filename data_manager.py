@@ -38,6 +38,9 @@ LEVEL_COLORS: Dict[str, str] = {
 
 LEVEL_RANK: Dict[str, int] = {lv: i for i, lv in enumerate(LEVELS)}  # S=0 ... E=5
 
+#: 等级的数值分（S=6 … E=1），用于计算球员综合评分
+LEVEL_SCORE: Dict[str, int] = {"S": 6, "A": 5, "B": 4, "C": 3, "D": 2, "E": 1}
+
 #: 球员固定 6 项属性（键 -> 中文名）
 STAT_KEYS: List[str] = ["speed", "shooting", "passing", "dribbling", "defense", "physical"]
 STAT_LABELS: Dict[str, str] = {
@@ -273,9 +276,27 @@ class Player:
         return LEVEL_COLORS[self.level_of(stat_key)]
 
     def overall_level(self) -> str:
-        """综合等级：取 6 项属性中最好的那一档，用于卡片顶部装饰色。"""
-        best = min(LEVEL_RANK[self.level_of(k)] for k in STAT_KEYS)
-        return LEVELS[best]
+        """综合等级：6 项属性的平均值（而非最好的一项），决定卡面主色。
+
+        每个等级折算成 1~6 分（E=1 … S=6），取平均后四舍五入回等级：
+        门将的防守 S 不再单独把整张卡染红，整体均衡的球员才会拿到高分。
+        """
+        return self.rating_level()
+
+    def overall_score(self) -> float:
+        """综合评分（1.0 ~ 6.0）：六项属性分值的平均值，保留一位小数。"""
+        total = sum(LEVEL_SCORE.get(self.level_of(k), 1) for k in STAT_KEYS)
+        return round(total / len(STAT_KEYS), 1)
+
+    def rating_level(self) -> str:
+        """综合评分映射回的展示等级（S/A/B/C/D/E），用于卡面配色。"""
+        score = self.overall_score()
+        idx = min(len(LEVELS) - 1, max(0, int(6.5 - score)))  # 6.0→0(S) … 1.0→5(E)
+        return LEVELS[idx]
+
+    def rating_color(self) -> str:
+        """综合等级对应的色值。"""
+        return LEVEL_COLORS[self.rating_level()]
 
     # -------- 序列化 -------- #
     def to_dict(self) -> Dict:

@@ -24,9 +24,10 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
 from data_manager import (
-    FORMATIONS, FORMATION_DEFAULT, MODE_5, MODE_11, MODE_NAMES, POSITIONS, Player,
+    FORMATIONS, FORMATION_DEFAULT, LEVEL_COLORS, MODE_5, MODE_11, MODE_NAMES, POSITIONS, Player,
 )
 from player_card import paint_avatar
+import theme as T
 
 MIME_PLAYER_ID = "application/x-player-id"
 MIME_SLOT = "application/x-slot"
@@ -34,19 +35,19 @@ MIME_SLOT = "application/x-slot"
 # --------------------------------------------------------------------------- #
 # 明亮浅色调色板
 # --------------------------------------------------------------------------- #
-COL_CANVAS_TOP = "#f7fafd"
-COL_CANVAS_BOTTOM = "#e6edf5"
-COL_STAGE = "#ffffff"
-COL_TITLE = "#101c2c"
-COL_SUBTITLE = "#67788d"
-COL_GRASS_TOP = "#6ecb87"
-COL_GRASS_MID = "#52bb6f"
-COL_GRASS_BOTTOM = "#43a95e"
-COL_CARD_BG_TOP = "#ffffff"
-COL_CARD_BG_BOTTOM = "#eef4fa"
-COL_CARD_BORDER = "#d5e0ec"
-COL_CARD_TEXT = "#152232"
-COL_HOVER = "#f0a500"
+COL_CANVAS_TOP = T.CANVAS_TOP
+COL_CANVAS_BOTTOM = T.CANVAS_BOTTOM
+COL_STAGE = T.STAGE
+COL_TITLE = T.INK_900
+COL_SUBTITLE = T.INK_400
+COL_GRASS_TOP = T.GRASS_TOP
+COL_GRASS_MID = T.GRASS_MID
+COL_GRASS_BOTTOM = T.GRASS_BOTTOM
+COL_CARD_BG_TOP = T.CARD_BG_TOP
+COL_CARD_BG_BOTTOM = T.CARD_BG_BOTTOM
+COL_CARD_BORDER = T.CARD_BORDER
+COL_CARD_TEXT = T.INK_800
+COL_HOVER = T.GOLD
 
 # --------------------------------------------------------------------------- #
 # 阵型定义（各阵型的位置代码 / 中文名 / 归一化坐标）统一维护在 data_manager.py 的
@@ -190,7 +191,7 @@ class LineupCanvas(QWidget):
         field = QRectF(inner.center().x() - fw / 2.0,
                        inner.center().y() - fh / 2.0, fw, fh)
 
-        card_w = max(52.0, min(88.0, fw * 0.18))
+        card_w = max(58.0, min(92.0, fw * 0.19))
         card_h = card_w * 1.28
 
         points = {
@@ -253,8 +254,8 @@ class LineupCanvas(QWidget):
     def _draw_header(self, p: QPainter, layout: Dict) -> None:
         """顶部标题：阵型名称（可点击切换）+ 模式 + 上场人数。"""
         spec = self._spec()
-        title_font = QFont("Microsoft YaHei UI")
-        title_font.setPixelSize(19)
+        title_font = QFont(T.FONT_FAMILY)
+        title_font.setPixelSize(T.FONT_LG)
         title_font.setWeight(QFont.Weight.Bold)
         p.setFont(title_font)
         p.setPen(QColor(COL_TITLE))
@@ -270,8 +271,8 @@ class LineupCanvas(QWidget):
         p.drawPolygon(QPolygonF([QPointF(arrow_x, 20), QPointF(arrow_x + 9, 20),
                                  QPointF(arrow_x + 4.5, 26)]))
 
-        sub_font = QFont("Microsoft YaHei UI")
-        sub_font.setPixelSize(11)
+        sub_font = QFont(T.FONT_FAMILY)
+        sub_font.setPixelSize(T.FONT_SM)
         p.setFont(sub_font)
         p.setPen(QColor(COL_SUBTITLE))
         p.drawText(QRectF(arrow_x + 16, 12, 280, 26),
@@ -303,6 +304,15 @@ class LineupCanvas(QWidget):
         p.setBrush(QColor(COL_STAGE))
         p.drawRoundedRect(stage, 18, 18)
 
+        # 展台顶部反光 + 内缘高光，像一块磨砂亚克力底板
+        stage_grad = QLinearGradient(stage.topLeft(), stage.bottomLeft())
+        stage_grad.setColorAt(0.0, QColor(247, 251, 255, 235))
+        stage_grad.setColorAt(0.18, QColor(255, 255, 255, 0))
+        p.setBrush(stage_grad)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(stage, 18, 18)
+        T.paint_inner_glow(p, stage, 18, 200)
+
         # 展台四角淡淡的装饰线
         p.setPen(QPen(QColor(210, 224, 238, 190), 1.0))
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -330,9 +340,38 @@ class LineupCanvas(QWidget):
         # 横向草坪条纹（竖版球场沿长度方向分条）
         stripes = 10
         sh = fh / stripes
-        p.setBrush(QColor(255, 255, 255, 30))
+        p.setBrush(QColor(255, 255, 255, 36))
         for i in range(0, stripes, 2):
             p.drawRect(QRectF(r.left(), r.top() + i * sh, fw, sh))
+
+        # 顶部光照：让草皮有"打过灯"的湿润感
+        sheen = QLinearGradient(r.topLeft(), r.bottomLeft())
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 86))
+        sheen.setColorAt(0.35, QColor(255, 255, 255, 26))
+        sheen.setColorAt(0.65, QColor(255, 255, 255, 0))
+        p.setBrush(sheen)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRect(r)
+
+        # 中心柔光斑
+        glow = QRadialGradient(QPointF(cx, r.top() + fh * 0.30), fw * 1.05)
+        glow.setColorAt(0.0, QColor(255, 255, 255, 62))
+        glow.setColorAt(0.55, QColor(255, 255, 255, 18))
+        glow.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.setBrush(glow)
+        p.drawRect(r)
+
+        # 上下两端的内阴影，做出草坪的凹陷深度
+        for top_edge in (True, False):
+            shade = QLinearGradient(
+                r.left(), r.top() if top_edge else r.bottom(),
+                r.left(), r.top() + fh * 0.10 if top_edge else r.bottom() - fh * 0.10,
+            )
+            shade.setColorAt(0.0, QColor(18, 60, 32, 52))
+            shade.setColorAt(1.0, QColor(18, 60, 32, 0))
+            p.setBrush(shade)
+            p.drawRect(QRectF(r.left(), r.top(), fw, fh * 0.10) if top_edge
+                       else QRectF(r.left(), r.bottom() - fh * 0.10, fw, fh * 0.10))
 
         # 线条
         line_w = max(1.2, fw / 430.0 * 1.6)
@@ -449,56 +488,95 @@ class LineupCanvas(QWidget):
         r = QRectF(center.x() - w / 2, center.y() - h / 2, w, h)
         radius = w * 0.13
         hovered = code == self._hover_slot
+        # 综合评分（六项平均）决定这张场上小卡的颜色
+        rating_c = QColor(LEVEL_COLORS[player.rating_level()])
 
         # 柔和投影
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(20, 40, 65, 55))
-        p.drawRoundedRect(r.translated(0, 3), radius, radius)
-        p.setBrush(QColor(20, 40, 65, 30))
-        p.drawRoundedRect(r.translated(0, 6), radius, radius)
+        T.paint_soft_shadow(p, r, radius, spread=2, alpha=(62, 26))
 
-        # 白卡底
+        # 白卡底：底部淡淡染上评级色
         grad = QLinearGradient(r.topLeft(), r.bottomLeft())
         grad.setColorAt(0.0, QColor(COL_CARD_BG_TOP))
-        grad.setColorAt(1.0, QColor(COL_CARD_BG_BOTTOM))
+        grad.setColorAt(1.0, QColor(T.mix(COL_CARD_BG_BOTTOM, rating_c.name(), 0.18)))
         p.setBrush(grad)
+        p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(r, radius, radius)
+        # 斜向反光
+        T.paint_gloss(p, r, radius, strength=0.30, height_ratio=0.42, direction="diagonal")
 
-        # 头像（上部 66%）
-        av = QRectF(r.left() + 2.5, r.top() + 2.5, w - 5.0, h * 0.66)
-        paint_avatar(p, av, radius * 0.75, self.avatar_resolver(player), player.name)
+        # 顶部评级色缎带 + 同色向下辉光
+        ribbon = max(2.6, h * 0.034)
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(r, radius, radius)
+        p.setClipPath(clip)
+        p.setBrush(rating_c)
+        p.drawRect(QRectF(r.left(), r.top(), w, ribbon))
+        rb = QLinearGradient(r.left(), r.top(), r.left(), r.top() + ribbon * 3.4)
+        rb0 = QColor(rating_c)
+        rb0.setAlphaF(0.26)
+        rb1 = QColor(rating_c)
+        rb1.setAlphaF(0.0)
+        rb.setColorAt(0.0, rb0)
+        rb.setColorAt(1.0, rb1)
+        p.setBrush(rb)
+        p.drawRect(QRectF(r.left(), r.top(), w, ribbon * 3.4))
+        p.restore()
+
+        # 头像（上部，让出顶部缎带）
+        av = QRectF(r.left() + 2.5, r.top() + 2.5 + ribbon, w - 5.0, h * 0.585)
+        paint_avatar(p, av, radius * 0.72, self.avatar_resolver(player), player.name)
+        # 头像玻璃反光
+        p.save()
+        av_clip = QPainterPath()
+        av_clip.addRoundedRect(av, radius * 0.72, radius * 0.72)
+        p.setClipPath(av_clip)
+        T.paint_gloss(p, av, radius * 0.72, strength=0.22, height_ratio=0.36)
+        p.restore()
 
         # 姓名
-        name_font = QFont("Microsoft YaHei UI")
-        name_font.setPixelSize(max(8, int(w * 0.145)))
+        name_font = QFont(T.FONT_FAMILY)
+        name_font.setPixelSize(max(8, min(12, int(h * 0.128))))
         name_font.setWeight(QFont.Weight.DemiBold)
         p.setFont(name_font)
         p.setPen(QColor(COL_CARD_TEXT))
         fm = QFontMetricsF(name_font)
         elided = fm.elidedText(player.name, Qt.TextElideMode.ElideRight, w - 8)
-        p.drawText(QRectF(r.left() + 3, av.bottom() + 1, w - 6, h - av.height() - 3),
+        p.save()
+        p.setClipPath(clip)     # 文字严格裁在卡片内
+        p.drawText(QRectF(r.left() + 3, av.bottom() + 1, w - 6, r.bottom() - av.bottom() - 2),
                    Qt.AlignmentFlag.AlignCenter, elided)
+        p.restore()
 
-        # 号码徽章（左上角，深底白字）
+        # 号码徽章（左上角，评级色 + 高光）
         badge_r = max(8.0, w * 0.155)
         bc = QPointF(r.left() + badge_r + 1.5, r.top() + badge_r + 1.5)
-        p.setBrush(QColor(22, 34, 50, 240))
-        p.setPen(QPen(QColor(255, 255, 255, 200), 1.0))
+        p.setBrush(rating_c)
+        p.setPen(QPen(QColor(255, 255, 255, 215), 1.1))
         p.drawEllipse(bc, badge_r, badge_r)
-        p.setPen(QColor(255, 255, 255))
-        num_font = QFont("Microsoft YaHei UI")
+        p.save()
+        bclip = QPainterPath()
+        bclip.addEllipse(bc, badge_r - 1, badge_r - 1)
+        p.setClipPath(bclip)
+        T.paint_gloss(p, QRectF(bc.x() - badge_r, bc.y() - badge_r, badge_r * 2, badge_r * 2),
+                      badge_r, strength=0.44, height_ratio=0.5)
+        p.restore()
+        p.setPen(T.ink_on(rating_c.name()))
+        num_font = QFont(T.FONT_FAMILY)
         num_font.setPixelSize(max(7, int(badge_r * 0.95)))
         num_font.setWeight(QFont.Weight.Bold)
         p.setFont(num_font)
         p.drawText(QRectF(bc.x() - badge_r, bc.y() - badge_r, badge_r * 2, badge_r * 2),
                    Qt.AlignmentFlag.AlignCenter, str(player.number))
 
-        # 边框
+        # 边框：默认即带评级色
         p.setBrush(Qt.BrushStyle.NoBrush)
         if hovered:
             p.setPen(QPen(QColor(COL_HOVER), 2.0))
         else:
-            p.setPen(QPen(QColor(COL_CARD_BORDER), 1.2))
+            edge = QColor(rating_c)
+            edge.setAlpha(150)
+            p.setPen(QPen(edge, 1.2))
         p.drawRoundedRect(r, radius, radius)
 
     # ------------------------------------------------------------------ #

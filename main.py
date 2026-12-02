@@ -33,6 +33,7 @@ from data_manager import (
 )
 from lineup_canvas import LineupCanvas
 from player_card import PlayerCard, level_icon, paint_avatar
+import theme as T
 
 # 打包成 exe 后 __file__ 指向 PyInstaller 的临时解压目录，
 # 必须改用 exe 所在目录，否则 data/ 会写进临时目录、程序退出即丢失。
@@ -45,149 +46,208 @@ DATA_DIR = BASE_DIR / "data"
 # 全局明亮主题样式表
 # --------------------------------------------------------------------------- #
 GLOBAL_QSS = """
+/* ===== 全局：字体与文字色 ===== */
 QWidget {
     font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC";
-    color: #1b2836;
-    font-size: 13px;
+    color: @INK_800@;
+    font-size: @F14@px;
 }
-QMainWindow, QWidget#Root { background: #eef3f8; }
+QMainWindow, QWidget#Root { background: @BG_200@; }
 
-/* ---------- 顶部工具栏 ---------- */
+/* ===== 顶部工具栏：上白下淡蓝，底部一条细阴影 ===== */
 QWidget#TopBar {
-    background: #ffffff;
-    border-bottom: 1px solid #e2e9f2;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #ffffff, stop:0.60 #ffffff, stop:1 #f2f7fc);
+    border-bottom: 1px solid #e1e9f3;
 }
 QLabel#BrandMark {
-    background: #16a34a;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #3ede85, stop:0.46 #17a852, stop:1 #0d7c39);
     color: #ffffff;
-    font-size: 15px;
+    font-size: @F16@px;
     font-weight: 900;
     border-radius: 9px;
     padding: 6px 9px;
 }
-QLabel#BrandTitle { font-size: 17px; font-weight: 800; color: #10202f; letter-spacing: 1px; }
-QLabel#BrandSub { font-size: 11px; color: #7b8ca1; }
+QLabel#BrandTitle { font-size: @F19@px; font-weight: 800; color: @INK_900@; letter-spacing: 1px; }
+QLabel#BrandSub { font-size: @F12@px; color: @INK_300@; }
 
+/* ===== 模式切换按钮 ===== */
 QPushButton#ModeBtn {
-    background: #f4f8fd;
-    color: #5a6b80;
-    border: 1px solid #dbe5f0;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #fdfefe, stop:1 #f1f7fd);
+    color: @INK_500@;
+    border: 1px solid @LINE_150@;
     border-radius: 9px;
     padding: 8px 18px;
     font-weight: 600;
 }
-QPushButton#ModeBtn:hover { background: #eaf2fb; color: #1b2836; border-color: #c5d5e6; }
+QPushButton#ModeBtn:hover { background: #eaf2fb; color: @INK_800@; border-color: #c2d3e6; }
 QPushButton#ModeBtn:checked {
-    background: #16a34a;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #31cf74, stop:0.45 #16a34a, stop:1 #128043);
     color: #ffffff;
-    border: 1px solid #15803d;
+    border: 1px solid #0e7038;
 }
 
+/* ===== 主按钮：中段提亮做出"塑料高光" ===== */
 QPushButton#PrimaryBtn {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2ecb6f, stop:1 #149a4a);
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #4ae18c, stop:0.42 #22bb5c, stop:1 #128043);
     color: #ffffff;
-    border: none;
+    border: 1px solid #0f8a44;
     border-radius: 9px;
     padding: 9px 20px;
     font-weight: 800;
 }
-QPushButton#PrimaryBtn:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3ddf83, stop:1 #1bb257); }
-QPushButton#PrimaryBtn:pressed { background: #128043; }
+QPushButton#PrimaryBtn:hover {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #63eb9e, stop:0.42 #2bcc6a, stop:1 #16914a);
+}
+QPushButton#PrimaryBtn:pressed {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #14a24f, stop:1 #0d6d34);
+}
 
 QPushButton#GhostBtn {
-    background: #ffffff;
-    color: #5a6b80;
-    border: 1px solid #dbe5f0;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #ffffff, stop:1 #f5f9fd);
+    color: @INK_500@;
+    border: 1px solid @LINE_150@;
     border-radius: 9px;
     padding: 8px 16px;
 }
-QPushButton#GhostBtn:hover { background: #f4f8fd; color: #10202f; border-color: #b9cade; }
+QPushButton#GhostBtn:hover { background: #f1f7fd; color: @INK_900@; border-color: @LINE_200@; }
 
-QLabel#SaveHint { color: #7b8ca1; font-size: 11px; }
+QLabel#SaveHint { color: @INK_300@; font-size: @F12@px; }
 
-/* ---------- 左侧面板 ---------- */
-QWidget#SidePanel { background: #f3f7fb; border-right: 1px solid #e4ebf3; }
-QLabel#PanelTitle { font-size: 15px; font-weight: 700; color: #10202f; }
+/* ===== 左侧球员库面板 ===== */
+QWidget#SidePanel {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 @BG_100@, stop:1 #f7fafd);
+    border-right: 1px solid #e2eaf3;
+}
+QLabel#PanelTitle { font-size: @F16@px; font-weight: 700; color: @INK_900@; }
 QLabel#CountBadge {
-    background: #e7f6ee; color: #15a052;
-    border-radius: 9px; padding: 2px 9px; font-size: 11px; font-weight: 700;
+    background: @BRAND_TINT@; color: #118248;
+    border-radius: 9px; padding: 2px 9px; font-size: @F12@px; font-weight: 700;
 }
 QLineEdit#Search {
     background: #ffffff;
-    border: 1px solid #dde6f1;
+    border: 1px solid #dae4f0;
     border-radius: 9px;
     padding: 8px 12px;
-    color: #1b2836;
-    selection-background-color: #16a34a;
+    color: @INK_800@;
+    selection-background-color: @BRAND@;
     selection-color: #ffffff;
 }
-QLineEdit#Search:focus { border: 1px solid #16a34a; }
-QLabel#EmptyHint { color: #8a99ab; font-size: 12px; padding: 30px 8px; }
+QLineEdit#Search:focus { border: 1px solid @BRAND@; }
+QLabel#EmptyHint { color: @INK_300@; font-size: @F12@px; padding: 30px 8px; }
 
-/* ---------- 球员库视图切换（列表 / 宫格） ---------- */
+/* ===== 球员库视图切换（列表 / 宫格） ===== */
 QPushButton#ViewBtn {
-    background: #ffffff;
-    color: #6b7c90;
-    border: 1px solid #dbe5f0;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:1 #f4f8fd);
+    color: @INK_500@;
+    border: 1px solid @LINE_150@;
     border-radius: 7px;
-    font-size: 11px;
+    font-size: @F12@px;
     font-weight: 600;
 }
-QPushButton#ViewBtn:hover { background: #f4f8fd; color: #10202f; border-color: #c5d5e6; }
-QPushButton#ViewBtn:checked { background: #16a34a; color: #ffffff; border: 1px solid #15803d; }
+QPushButton#ViewBtn:hover { background: #eef5fd; color: @INK_900@; border-color: #c2d3e6; }
+QPushButton#ViewBtn:checked {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #31cf74, stop:0.45 #16a34a, stop:1 #128043);
+    color: #ffffff;
+    border: 1px solid #0e7038;
+}
 
-/* ---------- 滚动区与滚动条 ---------- */
+/* ===== 滚动区与滚动条 ===== */
 QScrollArea { border: none; background: transparent; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 QScrollBar:vertical { background: transparent; width: 9px; margin: 2px 0; }
-QScrollBar::handle:vertical { background: #ccd7e4; border-radius: 4px; min-height: 32px; }
+QScrollBar::handle:vertical { background: @LINE_150@; border-radius: 4px; min-height: 32px; }
 QScrollBar::handle:vertical:hover { background: #b2c2d4; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 
-/* ---------- 对话框通用控件 ---------- */
+/* ===== 对话框 ===== */
 QDialog { background: #ffffff; }
-QLabel#FieldLabel { color: #67788d; }
-QLabel#SectionTitle { color: #10202f; font-weight: 700; font-size: 14px; }
+QLabel#FieldLabel { color: @INK_400@; font-size: @F12@px; }
+QLabel#SectionTitle { color: @INK_900@; font-weight: 700; font-size: @F16@px; }
 QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {
-    background: #f7fafd;
-    border: 1px solid #dbe5f0;
+    background: #f9fbfe;
+    border: 1px solid @LINE_150@;
     border-radius: 8px;
     padding: 7px 10px;
-    color: #16232f;
+    color: @INK_800@;
     min-height: 18px;
 }
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus { border: 1px solid #16a34a; }
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus { border: 1px solid @BRAND@; }
 QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox QAbstractItemView {
     background: #ffffff;
-    border: 1px solid #dbe5f0;
+    border: 1px solid @LINE_150@;
     selection-background-color: #eaf4ff;
     selection-color: #0f172a;
     outline: none;
 }
 QPushButton#DialogBtn {
-    background: #f4f8fd; color: #3d5166;
-    border: 1px solid #dbe5f0; border-radius: 8px;
-    padding: 8px 20px; font-weight: 600;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:1 #f3f8fd);
+    color: @INK_600@;
+    border: 1px solid @LINE_150@;
+    border-radius: 8px;
+    padding: 8px 20px;
+    font-weight: 600;
 }
 QPushButton#DialogBtn:hover { background: #eaf2fb; }
 QPushButton#DialogBtn[primary="true"] {
-    background: #16a34a; color: #ffffff; border: none;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #4ae18c, stop:0.42 #22bb5c, stop:1 #128043);
+    color: #ffffff;
+    border: 1px solid #0f8a44;
 }
-QPushButton#DialogBtn[primary="true"]:hover { background: #22bb5c; }
+QPushButton#DialogBtn[primary="true"]:hover {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #63eb9e, stop:0.42 #2bcc6a, stop:1 #16914a);
+}
 
-QMenu{background:#ffffff;color:#1b2836;border:1px solid #d5e0ec;padding:6px;}
-QMenu::item{padding:7px 22px 7px 14px;border-radius:6px;}
-QMenu::item:selected{background:#eaf4ff;color:#0f172a;}
-QMenu::item:disabled{color:#97a6b8;}
+/* ===== 菜单 / 提示 ===== */
+QMenu { background: #ffffff; color: @INK_800@; border: 1px solid @CARD_BORDER@; padding: 6px; }
+QMenu::item { padding: 7px 22px 7px 14px; border-radius: 6px; }
+QMenu::item:selected { background: #eaf4ff; color: #0f172a; }
+QMenu::item:disabled { color: @INK_300@; }
 
 QToolTip {
-    background: #ffffff; color: #1b2836;
-    border: 1px solid #d5e0ec; padding: 5px 8px;
+    background: #ffffff; color: @INK_800@;
+    border: 1px solid @CARD_BORDER@; padding: 5px 8px;
 }
 """
+
+# 把占位符替换成 theme 里的真实 token（QSS 用 str.replace，避免 f-string 与大括号冲突）
+_QSS_TOKENS = {
+    "@BRAND@": T.BRAND,
+    "@BRAND_TINT@": T.BRAND_TINT,
+    "@BG_100@": T.BG_100,
+    "@BG_200@": T.BG_200,
+    "@INK_900@": T.INK_900,
+    "@INK_800@": T.INK_800,
+    "@INK_600@": T.INK_600,
+    "@INK_500@": T.INK_500,
+    "@INK_400@": T.INK_400,
+    "@INK_300@": T.INK_300,
+    "@LINE_200@": T.LINE_200,
+    "@LINE_150@": T.LINE_150,
+    "@CARD_BORDER@": T.CARD_BORDER,
+    "@F12@": str(T.FONT_SM),
+    "@F14@": str(T.FONT_BASE),
+    "@F16@": str(T.FONT_MD),
+    "@F19@": str(T.FONT_LG),
+}
+for _k, _v in _QSS_TOKENS.items():
+    GLOBAL_QSS = GLOBAL_QSS.replace(_k, _v)
+
+
 
 
 # --------------------------------------------------------------------------- #

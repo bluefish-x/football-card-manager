@@ -85,6 +85,7 @@ new-chat/
 ├── player_card.py      # 球员卡自定义组件（PlayerCard）、头像绘制工具、等级色块图标
 ├── lineup_canvas.py    # 阵容画布（竖向球场绘制、阵型位置点、拖放、点击选人）
 ├── data_manager.py     # 本地数据读写（Player 模型、等级/颜色常量、JSON 持久化、头像管理）
+├── theme.py            # 设计 token 层：颜色 / 字号 / 圆角 + 反光、内高光等质感绘制工具
 ├── start.bat           # Windows 一键启动脚本（自动检测 Python 与 PyQt6）
 ├── icon.ico / icon.png # 应用图标（打包 exe 时使用）
 ├── README.md           # 本说明
@@ -193,7 +194,31 @@ pyinstaller --onefile --windowed --icon icon.ico --name FC_SQUAD main.py
 
 ---
 
-## 七、常见问题
+---
+
+## 七、视觉体系（v1.2）
+
+界面所有颜色与字号都收敛到 `theme.py` 的 token，不再散落在各个文件里：
+
+| 类别 | Token | 取值 |
+| --- | --- | --- |
+| 品牌色 | `BRAND` / `BRAND_DEEP` / `BRAND_BRIGHT` | #16a34a / #128043 / #2ecb6f |
+| 文字色 | `INK_900` … `INK_300` | #0e1a27 → #8a99ab（4 级灰阶） |
+| 分隔线 | `LINE_200` / `LINE_150` / `LINE_100` | #b9cade / #ccd7e4 / #dfe7f1 |
+| 草皮 | `GRASS_TOP` / `GRASS_MID` / `GRASS_BOTTOM` | #6ecb87 / #52bb6f / #43a95e |
+| 字号 | `FONT_CAPTION` / `SM` / `BASE` / `MD` / `LG` / `XL` | 10 / 12 / 14 / 16 / 19 / 24 px |
+
+**质感**：卡片、头像、号码徽章统一叠加 `paint_gloss()` 的斜向反光、`paint_inner_glow()` 的内缘高光、`paint_soft_shadow()` 的双层投影；色块用"上亮下暗"的三段渐变，做出釉面质感。
+
+**综合评分配色**：每名球员的 6 项属性按 S=6 … E=1 折算取平均（`Player.overall_score()`），再映射回 S/A/B/C/D/E（`rating_level()`）。该等级色同时驱动：
+- 卡面顶部评级光带与综合徽章；
+- 号码徽章的底色（文字色由 `ink_on()` 按亮度自动取深/浅）；
+- 场上缩略卡的顶部缎带、描边与底部淡色染；
+- 宫格卡的边框与"位置 · 综合"文字色。
+
+> 六档等级色仍严格锁定：S #c1272d、A #f39c12、B #f1c40f、C #2ecc71、D #3498db、E #7f8c8d。
+
+## 八、常见问题
 
 **Q：启动报 `ModuleNotFoundError: No module named 'PyQt6'`**
 A：依赖没装到当前解释器，执行 `python -m pip install PyQt6`，并确认运行时用的是同一个 Python。
