@@ -42,6 +42,7 @@ COL_BORDER = CARD_BORDER
 COL_TEXT = INK_800
 COL_SUBTEXT = INK_400
 COL_ACCENT = BRAND
+COL_SELECT = "#22303d"     # 选中描边：深墨，避免绿色与评级色/球场撞色
 COL_HOVER = GOLD
 
 #: 拖拽用的 MIME 类型，与 lineup_canvas 约定的数据格式
@@ -101,8 +102,8 @@ def paint_avatar(painter: QPainter, rect: QRectF, radius: float,
         # 无头像：浅色渐变 + 人形剪影（S 卡走深红 + 金剪影）
         grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
         if dark:
-            grad.setColorAt(0.0, QColor("#5e1a1f"))
-            grad.setColorAt(1.0, QColor("#2b0a0d"))
+            grad.setColorAt(0.0, QColor("#8d1b24"))
+            grad.setColorAt(1.0, QColor("#4a0b12"))
         else:
             grad.setColorAt(0.0, QColor("#e8f0f9"))
             grad.setColorAt(1.0, QColor("#cfdcea"))
@@ -277,8 +278,9 @@ class PlayerCard(QWidget):
         else:
             grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
         if self._selected and not is_s:
-            grad.setColorAt(0.0, QColor("#f5fdf8"))
-            grad.setColorAt(1.0, QColor(T.mix("#e4f7ec", rating_c.name(), 0.16)))
+            # 选中底不再用绿：中性冷白 + 极淡评级色，绿色留给球场
+            grad.setColorAt(0.0, QColor("#fbfcfe"))
+            grad.setColorAt(1.0, QColor(T.mix("#eef2f8", rating_c.name(), 0.14)))
         elif self._hover and not is_s:
             grad.setColorAt(0.0, QColor(T.mix(COL_BG_TOP, "#ffffff", lift))
                                 if lift < 0.999 else QColor("#ffffff"))
@@ -293,7 +295,7 @@ class PlayerCard(QWidget):
 
         if is_s:
             T.paint_diagonal_texture(p, rect, radius, alpha=14, step=8.0, color="#ffffff")
-            T.paint_s_vignette(p, rect, radius, strength=112)
+            T.paint_s_vignette(p, rect, radius, strength=92)
 
         # 斜向反光 + 内缘高光：让卡面像一块光滑的塑料面板（悬浮时反光加强）
         T.paint_gloss(p, rect, radius, strength=0.20 + 0.12 * lift,
@@ -523,8 +525,9 @@ class PlayerCard(QWidget):
 
         # ---------- 边框 / 场上标记 ----------
         if self._selected:
+            # 选中用深墨描边（S 卡仍是金），绿色会跟评级色/球衣色打架
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(COL_ACCENT), 2.0))
+            p.setPen(QPen(QColor(T.S_GOLD if is_s else COL_SELECT), 2.2))
             p.drawRoundedRect(rect, radius, radius)
         elif self._hover:
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -539,9 +542,18 @@ class PlayerCard(QWidget):
                         inner_alpha=205, inner_width=1.4)
 
         if self._on_field:
-            p.setBrush(QColor(COL_ACCENT))
+            # 在场标记：上下渐隐的细条（实心硬条像卡片被切了一刀）
+            mark_c = QColor(T.S_GOLD if is_s else COL_SELECT)
+            vg = QLinearGradient(rect.left(), rect.top(), rect.left(), rect.bottom())
+            # 像贴在卡边缘的一条书签：顶部淡出、底部实
+            c0 = QColor(mark_c); c0.setAlpha(34)
+            c2 = QColor(mark_c); c2.setAlpha(205)
+            vg.setColorAt(0.0, c0)
+            vg.setColorAt(0.72, c2)
+            vg.setColorAt(1.0, c2)
+            p.setBrush(vg)
             p.setPen(Qt.PenStyle.NoPen)
-            p.drawRoundedRect(QRectF(rect.left() + 3, rect.top() + 26, 3.2, rect.height() - 52), 2, 2)
+            p.drawRoundedRect(QRectF(rect.left() + 2.6, rect.top() + 8, 2.6, rect.height() - 16), 1.3, 1.3)
 
     # ------------------------- 宫格缩略卡 ------------------------- #
     def _paint_compact(self, p: QPainter) -> None:
@@ -565,8 +577,8 @@ class PlayerCard(QWidget):
         else:
             grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
         if self._selected and not is_s:
-            grad.setColorAt(0.0, QColor("#f6fdf9"))
-            grad.setColorAt(1.0, QColor(T.mix("#e6f7ee", rating_c.name(), 0.14)))
+            grad.setColorAt(0.0, QColor("#fdfefe"))
+            grad.setColorAt(1.0, QColor(T.mix("#f0f4f9", rating_c.name(), 0.12)))
         elif self._hover and not is_s:
             grad.setColorAt(0.0, QColor("#ffffff"))
             grad.setColorAt(1.0, QColor(T.mix(COL_BG_BOTTOM, "#eaf3ff", 0.45 + 0.55 * lift)))
@@ -726,7 +738,7 @@ class PlayerCard(QWidget):
         # 边框：默认即带评级色，让等级一眼可辨
         p.setBrush(Qt.BrushStyle.NoBrush)
         if self._selected:
-            p.setPen(QPen(QColor(COL_ACCENT), 2.0))
+            p.setPen(QPen(QColor(T.S_GOLD if is_s else COL_SELECT), 2.0))
         elif self._hover:
             p.setPen(QPen(QColor(T.S_GOLD if is_s else COL_HOVER).darker(110 if is_s else 115),
                           1.3 + 1.4 * lift))
@@ -738,9 +750,16 @@ class PlayerCard(QWidget):
                         outer_width=1.1, inner_alpha=200, inner_width=1.3)
 
         if self._on_field:
-            p.setBrush(QColor(COL_ACCENT))
+            mark_c = QColor(T.S_GOLD if is_s else COL_SELECT)
+            vg = QLinearGradient(rect.left(), rect.top(), rect.left(), rect.bottom())
+            c0 = QColor(mark_c); c0.setAlpha(30)
+            c2 = QColor(mark_c); c2.setAlpha(195)
+            vg.setColorAt(0.0, c0)
+            vg.setColorAt(0.72, c2)
+            vg.setColorAt(1.0, c2)
+            p.setBrush(vg)
             p.setPen(Qt.PenStyle.NoPen)
-            p.drawRoundedRect(QRectF(rect.left() + 3, rect.top() + 20, 3.0, rect.height() - 40), 2, 2)
+            p.drawRoundedRect(QRectF(rect.left() + 2.4, rect.top() + 6, 2.4, rect.height() - 12), 1.2, 1.2)
 
     # ------------------------- 动效 ------------------------- #
     def _on_lift_value(self, value) -> None:

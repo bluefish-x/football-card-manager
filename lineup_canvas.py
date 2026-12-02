@@ -505,18 +505,20 @@ class LineupCanvas(QWidget):
         r = QRectF(center.x() - w / 2, center.y() - h / 2, w, h)
         radius = w * 0.13
         hovered = code == self._hover_slot
+        # 关键：只有真正被悬停的那一张卡走反光/放大，其余卡必须静止
+        t = self._hover_t if hovered else 0.0
         # 综合评分（六项平均）决定这张场上小卡的颜色；S 级另走专属材质
         rating = player.rating_level()
         rating_c = QColor(LEVEL_COLORS[rating])
         is_s = T.is_s(rating)
 
         # 柔和投影（不随卡片缩放，留在地面上 —— 卡片放大才有被拎起来的错觉）
-        T.paint_contact_shadow(p, r, radius, depth=6.0 + self._hover_t * 5.0,
-                               alpha=int(86 + self._hover_t * 30))
+        T.paint_contact_shadow(p, r, radius, depth=6.0 + t * 5.0,
+                               alpha=int(86 + t * 30))
 
-        if self._hover_t > 0.002:
+        if t > 0.002:
             p.save()
-            scale = 1.0 + 0.04 * self._hover_t
+            scale = 1.0 + 0.04 * t
             p.translate(center)
             p.scale(scale, scale)
             p.translate(-center)
@@ -537,7 +539,7 @@ class LineupCanvas(QWidget):
             T.paint_s_vignette(p, r, radius, strength=96)
 
         # 斜向反光：基础 0.20，hover 时提到 0.46，并叠加一道从左扫到右的镜面亮带
-        T.paint_gloss(p, r, radius, strength=0.20 + 0.12 * self._hover_t,
+        T.paint_gloss(p, r, radius, strength=0.20 + 0.12 * t,
                       height_ratio=0.40, direction="diagonal")
 
         # 顶部评级色缎带 + 同色向下辉光
@@ -632,10 +634,10 @@ class LineupCanvas(QWidget):
 
         # hover 扫光放在最上层：只铺在卡底会被头像/名字挡住，几乎看不见
         # 白卡反光要淡（否则像蒙了层白纱），深红 S 卡可以给足
-        T.paint_shine_sweep(p, r, radius, self._hover_t,
+        T.paint_shine_sweep(p, r, radius, t,
                             alpha=0.34 if not is_s else 0.58, width_ratio=0.20)
 
-        if self._hover_t > 0.002:
+        if t > 0.002:
             p.restore()
 
     # ------------------------------------------------------------------ #
