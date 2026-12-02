@@ -49,8 +49,8 @@ LINE_100 = "#dfe7f1"
 LINE_50 = "#e9f0f7"
 
 # 画布 / 草皮
-CANVAS_TOP = "#f7fafd"
-CANVAS_BOTTOM = "#e6edf5"
+CANVAS_TOP = "#f4f8fc"
+CANVAS_BOTTOM = "#d7e2ef"
 STAGE = "#ffffff"
 GRASS_TOP = "#6ecb87"
 GRASS_MID = "#52bb6f"
@@ -227,6 +227,53 @@ def paint_soft_shadow(painter: QPainter, rect: QRectF, radius: float,
     for i, (offset, a) in enumerate(zip(range(2, 2 + spread), alpha)):
         painter.setBrush(QColor(22, 42, 68, a))
         painter.drawRoundedRect(rect.translated(0, offset * 2.0 + 1), radius, radius)
+
+
+
+def paint_contact_shadow(painter: QPainter, rect: QRectF, radius: float,
+                         depth: float = 7.0, alpha: int = 78) -> None:
+    """贴地接触阴影：紧贴底缘的一层窄影 + 向下扩散的柔影。
+
+    和"整体偏移一圈"的普通投影不同，这里每层只向下偏移 1~6px 并逐层收窄，
+    卡片本体盖住中央，只露出底边一圈 —— 物件才像"压在台面上"。
+    """
+    painter.save()
+    painter.setPen(Qt.PenStyle.NoPen)
+    layers = ((1.0, 0.66), (2.2, 0.36), (4.0, 0.20), (6.4, 0.10))
+    for i, (dy, a) in enumerate(layers):
+        inset = 1.2 + i * 1.5
+        c = QColor(17, 38, 64, int(alpha * a))
+        painter.setBrush(c)
+        painter.drawRoundedRect(
+            QRectF(rect.left() + inset, rect.top() + dy,
+                   rect.width() - inset * 2, rect.height()),
+            radius, radius)
+    painter.restore()
+
+
+def paint_rim(painter: QPainter, rect: QRectF, radius: float,
+              outer: str = LINE_200, outer_alpha: int = 190,
+              outer_width: float = 1.0, inner_alpha: int = 205,
+              inner_width: float = 1.4) -> None:
+    """双描边：外圈一道深色收紧轮廓，内圈一道亮色模拟受光的切边。
+
+    只靠白高光会糊；必须有"暗边 + 亮边"这一对，边缘才立得起来。
+    """
+    painter.save()
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    oc = QColor(outer)
+    oc.setAlpha(outer_alpha)
+    painter.setPen(QPen(oc, outer_width))
+    painter.drawRoundedRect(rect, radius, radius)
+
+    if inner_alpha > 0:
+        ic = QColor(255, 255, 255, inner_alpha)
+        painter.setPen(QPen(ic, inner_width))
+        inner = rect.adjusted(1.05, 1.05, -1.05, -1.05)
+        r2 = max(1.0, radius - 1.05)
+        painter.drawRoundedRect(inner, r2, r2)
+    painter.restore()
 
 
 #: 等级文字色缓存（等级 -> 该用的字色），避免每帧重复计算亮度

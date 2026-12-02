@@ -95,7 +95,8 @@ QPushButton#PrimaryBtn {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
         stop:0 #4ae18c, stop:0.42 #22bb5c, stop:1 #128043);
     color: #ffffff;
-    border: 1px solid #0f8a44;
+    border: 1px solid #0d7a3c;
+    border-top: 1px solid #86efb0;
     border-radius: 9px;
     padding: 9px 20px;
     font-weight: 800;
@@ -111,9 +112,10 @@ QPushButton#PrimaryBtn:pressed {
 
 QPushButton#GhostBtn {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #ffffff, stop:1 #f5f9fd);
+        stop:0 #ffffff, stop:1 #f3f8fd);
     color: @INK_500@;
     border: 1px solid @LINE_150@;
+    border-top: 1px solid #ffffff;
     border-radius: 9px;
     padding: 8px 16px;
 }

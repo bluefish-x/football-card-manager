@@ -295,11 +295,7 @@ class LineupCanvas(QWidget):
         pad = 16.0
         stage = field.adjusted(-pad, -pad, pad, pad)
 
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(23, 42, 68, 26))
-        p.drawRoundedRect(stage.translated(0, 4), 18, 18)
-        p.setBrush(QColor(23, 42, 68, 12))
-        p.drawRoundedRect(stage.adjusted(-6, -6, 6, 6).translated(0, 8), 22, 22)
+        T.paint_contact_shadow(p, stage, 18, depth=9.0, alpha=76)
 
         p.setBrush(QColor(COL_STAGE))
         p.drawRoundedRect(stage, 18, 18)
@@ -311,7 +307,7 @@ class LineupCanvas(QWidget):
         p.setBrush(stage_grad)
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(stage, 18, 18)
-        T.paint_inner_glow(p, stage, 18, 200)
+        T.paint_rim(p, stage, 18, outer=T.LINE_200, outer_alpha=150, inner_alpha=225)
 
         # 展台四角淡淡的装饰线
         p.setPen(QPen(QColor(210, 224, 238, 190), 1.0))
@@ -492,7 +488,7 @@ class LineupCanvas(QWidget):
         rating_c = QColor(LEVEL_COLORS[player.rating_level()])
 
         # 柔和投影
-        T.paint_soft_shadow(p, r, radius, spread=2, alpha=(62, 26))
+        T.paint_contact_shadow(p, r, radius, depth=6.0, alpha=86)
 
         # 白卡底：底部淡淡染上评级色
         grad = QLinearGradient(r.topLeft(), r.bottomLeft())
@@ -502,7 +498,7 @@ class LineupCanvas(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(r, radius, radius)
         # 斜向反光
-        T.paint_gloss(p, r, radius, strength=0.30, height_ratio=0.42, direction="diagonal")
+        T.paint_gloss(p, r, radius, strength=0.20, height_ratio=0.40, direction="diagonal")
 
         # 顶部评级色缎带 + 同色向下辉光
         ribbon = max(2.6, h * 0.034)
@@ -573,11 +569,10 @@ class LineupCanvas(QWidget):
         p.setBrush(Qt.BrushStyle.NoBrush)
         if hovered:
             p.setPen(QPen(QColor(COL_HOVER), 2.0))
+            p.drawRoundedRect(r, radius, radius)
         else:
-            edge = QColor(rating_c)
-            edge.setAlpha(150)
-            p.setPen(QPen(edge, 1.2))
-        p.drawRoundedRect(r, radius, radius)
+            T.paint_rim(p, r, radius, outer=rating_c.name(), outer_alpha=175,
+                        outer_width=1.1, inner_alpha=195, inner_width=1.2)
 
     # ------------------------------------------------------------------ #
     # 鼠标交互

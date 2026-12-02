@@ -237,7 +237,7 @@ class PlayerCard(QWidget):
         rating_c = QColor(LEVEL_COLORS[rating])
 
         # ---------- 卡片投影 + 背景 ----------
-        T.paint_soft_shadow(p, rect, radius, spread=2, alpha=(42, 15))
+        T.paint_contact_shadow(p, rect, radius, depth=7.0, alpha=76)
 
         grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
         if self._selected:
@@ -255,7 +255,7 @@ class PlayerCard(QWidget):
         p.drawRoundedRect(rect, radius, radius)
 
         # 斜向反光 + 内缘高光：让卡面像一块光滑的塑料面板
-        T.paint_gloss(p, rect, radius, strength=0.42, height_ratio=0.66, direction="diagonal")
+        T.paint_gloss(p, rect, radius, strength=0.20, height_ratio=0.62, direction="diagonal")
         T.paint_inner_glow(p, rect, radius, 128)
 
         # 顶部评级光带（取综合评分色）+ 向下 8px 的同色辉光
@@ -311,16 +311,22 @@ class PlayerCard(QWidget):
         # ---------- 号码徽章（取综合评分色） ----------
         badge_c = QPointF(avatar_rect.right() - 4, avatar_rect.bottom() - 4)
         badge_r = 21.0
-        p.setPen(QPen(QColor(255, 255, 255, 226), 1.6))
+        p.setPen(QPen(QColor(255, 255, 255, 232), 1.6))
         p.setBrush(rating_c)
         p.drawEllipse(badge_c, badge_r, badge_r)
+        # 外圈一道极细深色，掐出珐琅徽章的硬边
+        ring = QColor(rating_c).darker(150)
+        ring.setAlpha(120)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(ring, 0.9))
+        p.drawEllipse(badge_c, badge_r + 0.7, badge_r + 0.7)
         # 徽章左上角高光
         p.save()
         badge_clip = QPainterPath()
         badge_clip.addEllipse(badge_c, badge_r - 1, badge_r - 1)
         p.setClipPath(badge_clip)
         T.paint_gloss(p, QRectF(badge_c.x() - badge_r, badge_c.y() - badge_r,
-                               badge_r * 2, badge_r * 2), badge_r, strength=0.5, height_ratio=0.55)
+                               badge_r * 2, badge_r * 2), badge_r, strength=0.58, height_ratio=0.52)
         p.restore()
 
         p.setPen(T.ink_on(rating_c.name()))
@@ -440,9 +446,8 @@ class PlayerCard(QWidget):
             p.setPen(QPen(QColor(COL_HOVER).darker(115), 1.4))
             p.drawRoundedRect(rect, radius, radius)
         else:
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(COL_BORDER), 1.0))
-            p.drawRoundedRect(rect, radius, radius)
+            T.paint_rim(p, rect, radius, outer=COL_BORDER, outer_alpha=215,
+                        inner_alpha=205, inner_width=1.4)
 
         if self._on_field:
             p.setBrush(QColor(COL_ACCENT))
@@ -460,7 +465,7 @@ class PlayerCard(QWidget):
         rating_c = QColor(LEVEL_COLORS[player.rating_level()])
 
         # 投影 + 背景
-        T.paint_soft_shadow(p, rect, radius, spread=2, alpha=(38, 12))
+        T.paint_contact_shadow(p, rect, radius, depth=6.0, alpha=68)
 
         grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
         if self._selected:
@@ -476,7 +481,7 @@ class PlayerCard(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(rect, radius, radius)
         # 斜向反光 + 内缘高光
-        T.paint_gloss(p, rect, radius, strength=0.30, height_ratio=0.50, direction="diagonal")
+        T.paint_gloss(p, rect, radius, strength=0.18, height_ratio=0.46, direction="diagonal")
         T.paint_inner_glow(p, rect, radius, 118)
 
         # 顶部评级光带 + 同色辉光
@@ -604,10 +609,8 @@ class PlayerCard(QWidget):
         elif self._hover:
             p.setPen(QPen(QColor(COL_HOVER).darker(115), 1.4))
         else:
-            edge = QColor(rating_c)
-            edge.setAlpha(120)
-            p.setPen(QPen(edge, 1.2))
-        p.drawRoundedRect(rect, radius, radius)
+            T.paint_rim(p, rect, radius, outer=rating_c.name(), outer_alpha=165,
+                        outer_width=1.1, inner_alpha=200, inner_width=1.3)
 
         if self._on_field:
             p.setBrush(QColor(COL_ACCENT))
