@@ -91,8 +91,8 @@ new-chat/
 ├── preview.png         # 十一人制界面预览
 ├── preview5.png        # 五人制界面预览
 ├── preview_grid.png    # 球员库宫格视图预览
-├── release/            # 打包好的可执行文件
-│   └── FC_SQUAD.exe    # 单文件 exe（免装 Python，约 35 MB）
+├── release/            # 本地打包产物（exe 不进 git，改由 GitHub Releases 分发）
+│   └── FC_SQUAD.exe
 └── data/               # 首次运行自动创建
     ├── players.json
     ├── lineup.json
@@ -167,13 +167,12 @@ python main.py
 
 ## 六、打包成单个 exe（免装 Python）
 
-仓库里直接附带了打包好的可执行文件：**`release/FC_SQUAD.exe`**（约 **35 MB**，免安装、自带 Python 与 PyQt6）。
+打包好的可执行文件通过 **GitHub Releases** 分发（不进 git 历史）：约 **35 MB**，免安装、自带 Python 与 PyQt6。
 
 **直接下载（无需自己打包）**
 
-```
-https://github.com/bluefish-x/football-card-manager/raw/main/release/FC_SQUAD.exe
-```
+- Releases 页面（推荐，含更新说明）：`https://github.com/bluefish-x/football-card-manager/releases`
+- 最新版直链：`https://github.com/bluefish-x/football-card-manager/releases/download/v1.1.0/FC_SQUAD.exe`
 
 **使用方式**
 1. 把 `FC_SQUAD.exe` 复制到任意文件夹（如 `D:\FC_SQUAD\`）
