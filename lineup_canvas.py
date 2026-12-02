@@ -226,10 +226,13 @@ class LineupCanvas(QWidget):
         quad = None
         if self.view_mode == "3d":
             # 立体视角：球场成为梯形（远端收窄、近端原宽），卡片按纵深缩放
+            # 透视里卡片必须比 2D 小一档，否则前排会压住后排的姓名
+            card_w = card_w * 0.86
+            card_h = card_w * 1.28
             quad = self._persp_quad(field)
             for code, _label, x, y in spec["slots"]:
                 stand = self._bilinear(quad, x, y)
-                sc = 0.70 + 0.30 * y          # 远处 0.70 倍，近处 1.0 倍
+                sc = 0.60 + 0.40 * y          # 远处 0.60 倍，近处 1.0 倍（角度越大落差越大）
                 scales[code] = sc
                 # 卡片"站"在草皮上：以站立点为卡底中心
                 points[code] = QPointF(stand.x(), stand.y() - card_h * sc / 2.0)
@@ -380,9 +383,9 @@ class LineupCanvas(QWidget):
     def _persp_quad(self, field: QRectF):
         """立体视角的球场四角：远端（上）收窄 17%，近端（下）保持原宽，
         整体高度压到 94%，给近端留出"看台"余量。"""
-        inset = field.width() * 0.15
-        depth = field.height() * 0.94
-        top = field.top() + (field.height() - depth) * 0.45
+        inset = field.width() * 0.30
+        depth = field.height() * 0.90
+        top = field.top() + (field.height() - depth) * 0.55
         return [QPointF(field.left() + inset, top),
                 QPointF(field.right() - inset, top),
                 QPointF(field.right(), top + depth),
@@ -416,7 +419,7 @@ class LineupCanvas(QWidget):
 
         p.save()
         # ---------- 底板（白色展台）----------
-        pad = 15.0
+        pad = 18.0
         stage = [QPointF(quad[0].x() - pad, quad[0].y() - pad),
                  QPointF(quad[1].x() + pad, quad[1].y() - pad),
                  QPointF(quad[2].x() + pad, quad[2].y() + pad),
@@ -429,7 +432,7 @@ class LineupCanvas(QWidget):
         # 展台厚度（下沿拉出 9px 的暗面）
         p.setBrush(QColor(216, 228, 240))
         p.setPen(Qt.PenStyle.NoPen)
-        p.drawPolygon(QPolygonF([QPointF(pt.x(), pt.y() + 9.0) for pt in stage]))
+        p.drawPolygon(QPolygonF([QPointF(pt.x(), pt.y() + 14.0) for pt in stage]))
         # 展台面
         p.setBrush(QColor(COL_STAGE))
         p.drawPolygon(QPolygonF(stage))
@@ -501,15 +504,15 @@ class LineupCanvas(QWidget):
 
         # 远端球门：门线外一点点立起一个框 + 淡网格，让"立体"有纵深参照
         goal_w = (7.32 / 68.0) * fw if self.mode == MODE_11 else (3.0 / 20.0) * fw
-        goal_h = max(9.0, w * 0.15)
+        goal_h = max(11.0, w * 0.19)
         gu0, gu1 = 0.5 - goal_w / fw / 2, 0.5 + goal_w / fw / 2
         g0 = self._bilinear(quad, gu0, 0.0)
         g1 = self._bilinear(quad, gu1, 0.0)
-        p.setPen(QPen(QColor(255, 255, 255, 235), line_w * 0.9))
+        p.setPen(QPen(QColor(196, 212, 226, 240), line_w * 0.9))
         p.drawPolygon(QPolygonF([g0, g1,
                                  QPointF(g1.x(), g1.y() - goal_h),
                                  QPointF(g0.x(), g0.y() - goal_h)]))
-        p.setPen(QPen(QColor(255, 255, 255, 120), 1.0))
+        p.setPen(QPen(QColor(196, 212, 226, 150), 1.0))
         for i in range(1, 6):
             t = i / 6
             x = g0.x() + (g1.x() - g0.x()) * t
