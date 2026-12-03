@@ -237,7 +237,7 @@ class LineupCanvas(QWidget):
             ys = [q.y() for q in quad]
             field = QRectF(min(xs), min(ys),
                            max(xs) - min(xs), max(ys) - min(ys))
-            card_w = max(58.0, min(92.0, field.width() * 0.19)) * 0.88
+            card_w = max(66.0, min(106.0, field.width() * 0.20)) * 0.98
             card_h = card_w * 1.28
             for code, _label, x, y in spec["slots"]:
                 stand = self._bilinear(quad, x, y)
@@ -815,16 +815,44 @@ class LineupCanvas(QWidget):
         is_s = T.is_s(rating)
 
         if abs(depth - 1.0) > 0.001:
-            # 立体视角：卡片立在斜面上，脚下是一只被斜面压扁的椭圆柔影
-            gy = center.y() + h / 2.0 + 1.5
-            ew, eh = w * 1.10, max(3.8, w * 0.17)
-            shadow = QRadialGradient(QPointF(center.x(), gy), ew / 2.0)
-            shadow.setColorAt(0.0, QColor(10, 36, 22, 138))
-            shadow.setColorAt(0.55, QColor(10, 36, 22, 62))
-            shadow.setColorAt(1.0, QColor(10, 36, 22, 0))
-            p.setBrush(shadow)
+            # 立体视角：卡片是立在草皮上的一块板子，投影分三层叠加——
+            # 扩散层（宽而淡）→ 主体层 → 接触层（窄而实），越贴地越深，
+            # 光从上方来，所以投影整体向近端偏一点。
+            gy = center.y() + h / 2.0
+            # 落地投影：三层同心椭圆全用径向羽化（没有硬边），
+            # 越小的那层越深、越贴住卡底——这是"重量感"的来源
+            for ew_k, eh_k, peak, drop in ((1.52, 0.42, 70, 0.105),
+                                           (1.12, 0.24, 104, 0.052),
+                                           (0.86, 0.13, 138, 0.014)):
+                ew, eh = w * ew_k, w * eh_k
+                cy = gy + w * drop
+                grad = QRadialGradient(QPointF(center.x(), cy), ew / 2.0)
+                grad.setColorAt(0.0, QColor(18, 44, 30, peak))
+                grad.setColorAt(0.46, QColor(18, 44, 30, int(peak * 0.72)))
+                grad.setColorAt(0.76, QColor(18, 44, 30, int(peak * 0.26)))
+                grad.setColorAt(1.0, QColor(18, 44, 30, 0))
+                p.save()
+                p.setBrush(grad)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.translate(center.x(), cy)
+                p.scale(1.0, (eh / ew) * 2.0)
+                p.translate(-center.x(), -cy)
+                p.drawEllipse(QRectF(center.x() - ew / 2.0, cy - ew / 2.0, ew, ew))
+                p.restore()
+            # 卡片自身的厚度面：向下偏移一点点，露出一条实体边，才不像纸片
+            thick = max(2.0, h * 0.020)
+            th_grad = QLinearGradient(QPointF(r.left(), 0), QPointF(r.right(), 0))
+            if is_s:
+                th_grad.setColorAt(0.0, QColor(46, 10, 14, 225))
+                th_grad.setColorAt(0.55, QColor(92, 22, 26, 200))
+                th_grad.setColorAt(1.0, QColor(54, 12, 16, 220))
+            else:
+                th_grad.setColorAt(0.0, QColor(156, 172, 190, 178))
+                th_grad.setColorAt(0.55, QColor(212, 224, 235, 160))
+                th_grad.setColorAt(1.0, QColor(168, 184, 200, 172))
+            p.setBrush(th_grad)
             p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QRectF(center.x() - ew / 2, gy - eh / 2, ew, eh))
+            p.drawRoundedRect(QRectF(r.left(), r.top() + thick, w, h), radius, radius)
         else:
             # 柔和投影（不随卡片缩放，留在地面上 —— 卡片放大才有被拎起来的错觉）
             T.paint_contact_shadow(p, r, radius, depth=6.0 + t * 5.0,
@@ -933,6 +961,19 @@ class LineupCanvas(QWidget):
         p.setFont(num_font)
         p.drawText(QRectF(bc.x() - badge_r, bc.y() - badge_r, badge_r * 2, badge_r * 2),
                    Qt.AlignmentFlag.AlignCenter, str(player.number))
+
+        # 立体视角：卡底内侧压一层环境遮蔽，与脚下的投影连成一体
+        if abs(depth - 1.0) > 0.001:
+            p.save()
+            p.setClipPath(clip)
+            ao = QLinearGradient(QPointF(0, r.bottom() - h * 0.26),
+                                 QPointF(0, r.bottom()))
+            ao.setColorAt(0.0, QColor(16, 30, 24, 0))
+            ao.setColorAt(1.0, QColor(16, 30, 24, 58))
+            p.setBrush(ao)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRect(QRectF(r.left(), r.bottom() - h * 0.26, w, h * 0.26))
+            p.restore()
 
         # 边框：默认即带评级色
         p.setBrush(Qt.BrushStyle.NoBrush)
