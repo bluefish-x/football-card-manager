@@ -2,17 +2,13 @@
 
 基于 **Python 3 + PyQt6** 的桌面端足球阵容管理软件。左侧管理球员卡，右侧在竖向标准球场俯视图上排布阵型，数据全部保存在本地 JSON。
 
-![界面预览](preview.png)
+![十一人制 · 立体视角](docs/01_pitch_3d.png)
 
-> 整体为明亮浅色主题：白色工具栏 + 浅灰蓝工作区 + 鲜亮草绿球场，球场为竖版（球门在上下两端，进攻方向朝上）。
+> 明亮浅色界面：白色工具栏 + 浅灰蓝工作区 + 鲜亮草绿球场。球场为竖版（球门在上下两端，进攻方向朝上），画布右上角可在「俯视 / 立体」两种视角间一键切换。
 
-五人制（2-1-1）效果：
-
-![五人制预览](preview5.png)
-
-球员库「宫格」视图（两列缩略卡，一屏看更多球员）：
-
-![宫格视图](preview_grid.png)
+| 俯视视角 | 球员库宫格 | 五人制立体 |
+| --- | --- | --- |
+| ![俯视](docs/02_pitch_2d.png) | ![宫格](docs/03_grid_view.png) | ![五人制](docs/04_five_a_side.png) |
 
 ---
 
@@ -89,9 +85,11 @@ new-chat/
 ├── start.bat           # Windows 一键启动脚本（自动检测 Python 与 PyQt6）
 ├── icon.ico / icon.png # 应用图标（打包 exe 时使用）
 ├── README.md           # 本说明
-├── preview.png         # 十一人制界面预览
-├── preview5.png        # 五人制界面预览
-├── preview_grid.png    # 球员库宫格视图预览
+├── docs/               # 界面截图（4 张，README 引用）
+│   ├── 01_pitch_3d.png
+│   ├── 02_pitch_2d.png
+│   ├── 03_grid_view.png
+│   └── 04_five_a_side.png
 ├── release/            # 本地打包产物（exe 不进 git，改由 GitHub Releases 分发）
 │   └── FC_SQUAD.exe
 └── data/               # 首次运行自动创建
@@ -173,7 +171,7 @@ python main.py
 **直接下载（无需自己打包）**
 
 - Releases 页面（推荐，含更新说明）：`https://github.com/bluefish-x/football-card-manager/releases`
-- 最新版直链：`https://github.com/bluefish-x/football-card-manager/releases/download/v1.1.0/FC_SQUAD.exe`
+- 最新版直链：`https://github.com/bluefish-x/football-card-manager/releases/latest/download/FC_SQUAD.exe`
 
 **使用方式**
 1. 把 `FC_SQUAD.exe` 复制到任意文件夹（如 `D:\FC_SQUAD\`）
